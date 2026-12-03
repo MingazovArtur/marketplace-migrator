@@ -136,11 +136,16 @@ async def ban_check_middleware(request: Request, call_next):
         return await call_next(request)
 
     ip = get_client_ip(request)
-    if await asyncio.to_thread(is_banned, f"ip:{ip}"):
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={"detail": "Доступ временно ограничен из-за подозрительной активности"},
-        )
+    try:
+        if await asyncio.to_thread(is_banned, f"ip:{ip}"):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "Доступ временно ограничен из-за подозрительной активности"},
+            )
+    except Exception as e:
+        # Redis недоступен: fail-open — не роняем весь сайт из-за
+        # ban-проверки; как в проверке user-бана ниже (review-30)
+        logger.warning(f"ban_check: не удалось проверить бан IP {ip}: {e}")
 
     try:
         auth_header = request.headers.get("authorization")
@@ -159,7 +164,9 @@ async def ban_check_middleware(request: Request, call_next):
                         content={"detail": "Ваш аккаунт временно заблокирован"},
                     )
     except Exception as e:
-        logger.debug(f"ban_check token parse failed: {e}")
+        # decode_token невалидный токен не бросает — сюда попадаем по факту
+        # только при недоступности Redis
+        logger.warning(f"ban_check: не удалось проверить бан пользователя: {e}")
 
     response = await call_next(request)
     return response

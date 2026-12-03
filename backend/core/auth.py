@@ -167,6 +167,16 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+    # JWT подтверждения email (type=verify, TTL 24h) — не access-токен:
+    # не даём использовать его как сессионный (review-30). Сам эндпоинт
+    # /verify-email тип проверяет, здесь закрываем «боковой» вход через API.
+    if payload.get("type") == "verify":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Недействительный тип токена",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     sub = payload.get("sub")
     if sub is None:
         raise HTTPException(

@@ -93,6 +93,12 @@ def generate_reset_token(user: User) -> tuple[str, str]:
 
     db = SessionLocal()
     try:
+        # Гигиена: таблица теперь история токенов — удаляем всё, что истекло
+        # более суток назад (актуальные и только что использованные не трогаем)
+        db.query(PasswordResetToken).filter(
+            PasswordResetToken.expires_at < datetime.now(UTC) - timedelta(days=1)
+        ).delete(synchronize_session=False)
+
         # Отзываем все предыдущие токены этого пользователя
         db.query(PasswordResetToken).filter(
             PasswordResetToken.user_id == user.id,
