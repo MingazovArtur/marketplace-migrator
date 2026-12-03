@@ -269,11 +269,12 @@ class PasswordResetToken(Base):
     __tablename__ = "password_reset_tokens"
 
     id = Column(Integer, primary_key=True, index=True)
-    # unique=True на user_id — семантика «не более одного АКТИВНОГО токена
-    # сброса на пользователя» (R35): при новом запросе сброса предыдущий
-    # помечается used_at в email_service.py, а строки-история остаются.
+    # unique=True на user_id убран (review-30, K-1): таблица
+    # — история токенов, повторный запрос сброса падал с
+    # IntegrityError. Активный токен по-прежнему один — старые
+    # помечаются used_at при генерации нового.
     user_id = Column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     token_hash = Column(String(64), nullable=False, unique=True)  # SHA-256 от токена
     expires_at = Column(DateTime, nullable=False)
