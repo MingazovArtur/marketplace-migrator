@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import declarative_base, relationship
 
@@ -45,6 +46,12 @@ class User(Base):
     # когда подтвердил email (R35: перенесено к хвосту класса — поле
     # появилось позже базовых, держим в порядке «базовые → добавленные»)
     email_verified_at = Column(DateTime, nullable=True)
+
+    # Постмортем ревью 03.12, В-1: версия сессий пользователя. Кладётся в
+    # access-JWT (claim "ver") при логине, сверяется в get_current_user.
+    # Инкремент при смене пароля мгновенно убивает ВСЕ ранее выданные
+    # токены (иначе украденный access-JWT живёт до 24 часов после сброса).
+    token_version = Column(Integer, nullable=False, default=0, server_default=text("0"))
 
     products = relationship("Product", back_populates="owner")
 

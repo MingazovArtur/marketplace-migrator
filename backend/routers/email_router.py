@@ -177,6 +177,11 @@ async def reset_password(
 
     # bcrypt — CPU-bound, в threadpool (B-1)
     db_user.hashed_password = await asyncio.to_thread(get_password_hash, payload.new_password)
+
+    # В-1 (постмортем 03.12): инкремент версии сессий — мгновенно убивает
+    # ВСЕ ранее выданные access-JWT (жизнь до 24 часов), а не только будущие
+    # логины. Сверка — claim "ver" в get_current_user.
+    db_user.token_version = (db_user.token_version or 0) + 1
     await db.commit()
 
     ip = get_client_ip(request)

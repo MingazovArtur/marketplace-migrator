@@ -14,6 +14,7 @@
 """
 
 import asyncio
+import logging
 import secrets
 from datetime import timedelta
 from uuid import uuid4
@@ -29,6 +30,9 @@ from core.config import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY
 from core.time import utcnow
 from database.models import User
 from database.session import get_async_db
+
+logger = logging.getLogger(__name__)
+
 
 security = HTTPBearer(auto_error=False)  # токен может прийти и из куки
 
@@ -156,11 +160,20 @@ async def get_current_user(
     # R-35 (К-3): отзыв токена по jti (logout). Для токенов без jti
     # (выданных до R-35) проверки нет — они доживают до exp. Синхронный
     # redis-клиент уводим в threadpool, чтобы не блокировать event loop.
+    # С-1 (постмортем 03.12): Redis недоступен → fail-open с warning'ом
+    # (как ban_check в main.py, review-30 K-4): недоступность кэша не должна
+    # ронять все авторизованные запросы; блэклист — эвристика поверх
+    # самодостаточного JWT, а не источник истины.
     jti = payload.get("jti")
     if jti is not None:
         from core.rate_limit import is_token_revoked
 
-        if await asyncio.to_thread(is_token_revoked, jti):
+        try:
+            revoked = await asyncio.to_thread(is_token_revoked, jti)
+        except Exception as e:
+            logger.warning(f"get_current_user: jti-блэклист недоступен (Redis): {e}")
+            revoked = False
+        if revoked:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Токен отозван",
@@ -211,6 +224,21 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Аккаунт деактивирован",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # В-1 (постмортем 03.12): версия сессий. Login кладёт в JWT claim "ver"
+    # (текущее users.token_version), смена пароля инкрементирует колонку —
+    # и все ранее выданные токены перестают совпадать с версией. Токены
+    # без claim (выданные до этого раунда) трактуются как версия 0:
+    # для действующих пользователей (token_version=0) они остаются валидными
+    # до первой смены пароля, после — отзываются вместе с остальными.
+    token_ver = payload.get("ver", 0)
+    user_ver = user.token_version if user.token_version is not None else 0
+    if token_ver != user_ver:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Сессия отозвана: пароль был изменён",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user

@@ -18,7 +18,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from core.config import settings
-from core.error_handler import register_exception_handlers
+from core.error_handler import register_exception_handlers, set_cors_origins
 from core.logging_config import configure_logging, request_id_var
 from core.platforms import PLATFORM_CONFIG, Platform
 from core.rate_limit import (
@@ -249,6 +249,12 @@ if hasattr(settings, "CORS_ORIGINS") and settings.CORS_ORIGINS:
         config_origins = list(settings.CORS_ORIGINS)
 
 allowed_origins = _build_cors_origins(is_production=_IS_PRODUCTION, configured=config_origins)
+
+# С-2 (постмортем 03.12): тот же список origin'ов передаётся в error_handler —
+# generic-обработчик 500 отвечает ВНЕ стека middleware (ServerErrorMiddleware),
+# CORSMiddleware эти ответы не видит, и CORS-заголовки приходится проставлять
+# вручную (см. _cors_and_request_id_headers в core/error_handler.py).
+set_cors_origins(allowed_origins)
 
 if _IS_PRODUCTION and not allowed_origins:
     logger.warning(

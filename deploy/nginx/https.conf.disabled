@@ -56,17 +56,17 @@ server {
     ssl_trusted_certificate /etc/letsencrypt/live/__DOMAIN__/chain.pem;
     resolver 8.8.8.8 1.1.1.1 valid=300s ipv6=off;
 
-    # Security-заголовки
-    # HSTS: браузер навсегда (год) помнит, что домен — только HTTPS.
-    # Если планируете НЕ-https поддомены — уберите includeSubDomains.
+    # Security-заголовки: HSTS (только HTTPS) + базовый набор из сниппета
+    # (С-6: nosniff, X-Frame-Options, Referrer-Policy, Permissions-Policy, CSP).
+    # Сниппет подключается и в location'ах со своими add_header — см. файл.
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header X-Frame-Options "SAMEORIGIN" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    include /etc/nginx/conf.d/security-headers.inc;
 
     # API → backend (зона limit_req `api` объявлена в default.conf,
-    # здесь только ссылка — повторное объявление = ошибка старта nginx)
-    location /api/ {
+    # здесь только ссылка — повторное объявление = ошибка старта nginx).
+    # В-2 (постмортем 03.12): ^~ — regex-локация статики ниже не перехватывает
+    # запросы к API (по правилу приоритетов nginx regex побеждает обычный префикс).
+    location ^~ /api/ {
         limit_req zone=api burst=20 nodelay;
         proxy_pass http://backend:8000;
         proxy_set_header Host $host;
@@ -83,7 +83,9 @@ server {
     # (все /media/* давали бы 404 в HTTPS-режиме), а его монтирование
     # раскрывало бы фото и /media/exports/ анонимно (регрессия В-1 из
     # round29). Поведение приведено к default.conf (HTTP): идентично.
-    location /media/ {
+    # В-2: ^~ — оригиналы фото не уходят в regex-локацию статики (404).
+    # С-6: свой add_header — security-заголовки подключаются явно.
+    location ^~ /media/ {
         limit_req zone=api burst=20 nodelay;
         proxy_pass http://backend:8000;
         proxy_set_header Host $host;
@@ -92,13 +94,16 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         expires 7d;
         add_header Cache-Control "private";
+        include /etc/nginx/conf.d/security-headers.inc;
     }
 
-    # Статика фронта с долгим кэшем
+    # Статика фронта с долгим кэшем (С-6: security-заголовки — явно,
+    # свой add_header отменяет наследование с уровня server)
     location ~* \.(js|css|png|jpg|jpeg|svg|woff2?)$ {
         root /usr/share/nginx/html;
         expires 30d;
         add_header Cache-Control "public, immutable";
+        include /etc/nginx/conf.d/security-headers.inc;
     }
 
     # SPA

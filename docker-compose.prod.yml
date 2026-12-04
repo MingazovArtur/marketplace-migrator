@@ -22,7 +22,13 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --maxmemory 150mb --maxmemory-policy allkeys-lru --appendonly yes
+    # С-3 (постмортем 03.12): этот инстанс — брокер Celery + result backend
+    # + jti-блэклист. allkeys-lru под давлением памяти тихо вытеснял queued-таски
+    # и записи блэклиста (заметно только по «зависшим» миграциям и «воскресшим»
+    # после logout токенам). noeviction: при заполнении 150 МБ Redis отказывает
+    # запись — ошибка видна в логах сразу, данные не теряются. Для брокера
+    # сообщений это единственно верная политика (документация Redis/Celery).
+    command: redis-server --maxmemory 150mb --maxmemory-policy noeviction --appendonly yes
     volumes:
       - redisdata:/data
     healthcheck:
@@ -191,6 +197,16 @@ services:
       args:
         VITE_API_URL: ${VITE_API_URL:-/api}
     restart: unless-stopped
+    # С-5 (постмортем 03.12): certbot renew обновляет файлы сертификатов,
+    # но nginx продолжал отдавать старый из памяти до рестарта. Certbot в
+    # соседнем контейнере не может послать сигнал nginx'у, поэтому nginx
+    # сам раз в 12 ч (симметрично циклу renew) делает graceful reload —
+    # без разрыва соединений; новый сертификат подхватывается в худшем
+    # случае через 12 ч после перевыпуска (старый ещё валиден ~30 дней).
+    # exec — nginx остаётся PID 1 и получает сигналы docker stop.
+    command: >
+      sh -c 'while :; do sleep 12h; nginx -s reload; done &
+      exec nginx -g "daemon off;"'
     ports:
       - "80:80"
       - "443:443"

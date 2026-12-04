@@ -186,7 +186,9 @@ def login(payload: UserLogin, request: Request):
         log_access(
             user_id=user.id, username=user.username, action="login_success", ip=ip, user_agent=ua
         )
-        token = create_access_token({"sub": str(user.id), "role": user.role})
+        token = create_access_token(
+            {"sub": str(user.id), "role": user.role, "ver": user.token_version or 0}
+        )
         logger.info(f"Вход выполнен: {user.username}")
 
         # Куки: access_token — httpOnly (JS не может прочитать токен — защита от XSS-кражи),
@@ -251,7 +253,9 @@ def demo_login(request: Request):
         log_access(
             user_id=user.id, username=user.username, action="demo_login", ip=ip, user_agent=ua
         )
-        token = create_access_token({"sub": str(user.id), "role": user.role})
+        token = create_access_token(
+            {"sub": str(user.id), "role": user.role, "ver": user.token_version or 0}
+        )
         logger.info(f"Демо-вход (id={user.id}, username={DEMO_USERNAME})")
 
         # Куки — ровно как у обычного логина (httpOnly access + csrf double-submit)

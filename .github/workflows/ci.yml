@@ -80,6 +80,25 @@ jobs:
       - name: Установка зависимостей
         run: pip install -r requirements.txt
 
+      # Постмортем ревью 03.12 (рекомендация к В-3): инцидент с миграцией
+      # d7a8b9c0d1e2 (down_revision указал на старый head — выросла вторая
+      # ветка) CI не поймал бы никак: upgrade head на чистой базе применяет
+      # ОДНУ из ветвей и молчит. Гейт ниже ловит разветвление ДО применения.
+      - name: Цепочка миграций — ровно один head
+        run: |
+          python - <<'PY'
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+
+          heads = ScriptDirectory.from_config(Config("alembic.ini")).get_heads()
+          print("heads:", *heads)
+          if len(heads) != 1:
+              raise SystemExit(
+                  f"ОШИБКА: цепочка миграций разветвилась ({len(heads)} head) — "
+                  "объедините ветви alembic merge либо поправьте down_revision"
+              )
+          PY
+
       - name: alembic upgrade head (чистая БД)
         run: alembic upgrade head
 
