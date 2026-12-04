@@ -41,4 +41,14 @@ export const adminApi = {
     if (!res.ok) throw new Error(await safeError(res, 'Не удалось загрузить журнал доступа'));
     return res.json();
   },
+
+  /* Коммит 7 (I4): воронка публичного превью — дни × события + конверсии
+   * upload→preview→gate→claim (GET /api/admin/funnel, Коммит 2). */
+  getAdminFunnel: async (days = 14) => {
+    const res = await doFetch(`${API_URL}/admin/funnel?days=${enc(days)}`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error(await safeError(res, 'Не удалось загрузить воронку'));
+    return res.json();
+  },
 };

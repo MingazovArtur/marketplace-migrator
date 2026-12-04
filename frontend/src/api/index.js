@@ -15,6 +15,7 @@ import { exportApi } from './exports';
 import { importApi } from './imports';
 import { migrationApi } from './migration';
 import { productsApi } from './products';
+import { publicApi } from './public';
 import { specsApi } from './specs';
 import { statsApi } from './stats';
 
@@ -31,4 +32,5 @@ export const api = {
   ...defaultsApi,
   ...statsApi,
   ...specsApi,
+  ...publicApi,
 };

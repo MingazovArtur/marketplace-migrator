@@ -1,5 +1,6 @@
 /* Единственный рендерер canonical legacy-redirect-скрипта (ревью Коммита 2,
- * I3/3.4: «карта pub-страниц живёт в двух местах» — устранено).
+ * I3/3.4: «карта pub-страниц живёт в двух местах» — устранено;
+ * Коммит 6 — per-page базы: legal/help ушли на статические страницы корня).
  *
  * Источник правды — tools/seo/redirect-map.json. Всё остальное — артефакты
  * генерации, руками не правятся:
@@ -20,15 +21,18 @@ const sq = (v) => `'${v}'`; // значения карты управляемы�
 
 /** Тело скрипта (без шапки-комментария) — как раньше шло инлайном в index.html. */
 export function renderRedirectScript(m) {
+  const pubMap = Object.entries(m.public)
+    .map(([page, base]) => `${sq(page)}: ${sq(base)}`)
+    .join(', ');
   return [
     '(function () {',
     '  var h = location.hash;',
     "  if (h.indexOf('#/') !== 0) return;",
-    "  var rest = h.slice(2), q = rest.indexOf('?');",
-    '  var path = q < 0 ? rest : rest.slice(q);',
-    "  var query = q < 0 ? '' : rest.slice(q);",
-    `  var pub = [${m.public.map(sq).join(',')}];`,
-    `  var base = pub.indexOf(path) >= 0 ? ${sq(m.public_base)} : ${sq(m.app_base)};`,
+    '  var rest = h.slice(2), q = rest.indexOf(\'?\');',
+    '  var path = q < 0 ? rest : rest.slice(0, q);',
+    "  var query = q < 0 ? '' : '?' + rest.slice(q + 1);",
+    `  var pub = { ${pubMap} };`,
+    `  var base = pub[path] || ${sq(m.app_base)};`,
     '  location.replace(base + path + query);',
     '})();',
   ].join('\n');

@@ -3,8 +3,14 @@ import { Link } from 'react-router-dom';
 import Button from '../common/Button';
 import { api } from '../../api';
 import Icon from '../icons';
+import { TOKEN_STORAGE_KEY } from '../../hooks/usePublicPreview';
 
-const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin }) => {
+/* ✅ Коммит 5 (claim wiring): AuthModal знает о переносе товаров из демо.
+ * claimToken приходит из props (гейт/эффект ?claim=) или читается из
+ * sessionStorage mm_pub_token — если пользователь регистрируется с живой
+ * демо-сессией, показываем подсказку «товары перенесём автоматически».
+ * Сам перенос делает эффект в App.jsx после успешного входа. */
+const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin, claimToken = null }) => {
   const [tab, setTab] = useState(initialTab);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -14,6 +20,7 @@ const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin }) => {
   const [regEmail, setRegEmail] = useState('');
   const [regUsername, setRegUsername] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [pendingClaim, setPendingClaim] = useState(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -25,8 +32,18 @@ const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin }) => {
       setRegEmail('');
       setRegUsername('');
       setRegPassword('');
+      // Коммит 5: живая демо-сессия → после входа перенесём её товары
+      let stored = claimToken;
+      if (!stored) {
+        try {
+          stored = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+        } catch {
+          stored = null;
+        }
+      }
+      setPendingClaim(stored);
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, claimToken]);
 
   if (!isOpen) return null;
 
@@ -139,6 +156,15 @@ const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin }) => {
             Регистрация
           </button>
         </div>
+
+        {pendingClaim && (
+          <div className="alert alert-info" style={{ marginBottom: '1rem' }}>
+            <div>
+              Мы сохранили ваше демо — после входа товары из него автоматически попадут в
+              аккаунт (бесплатно, без карты).
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="alert alert-error" style={{ marginBottom: '1rem' }}>
@@ -262,24 +288,27 @@ const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin }) => {
               <span
                 style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}
               >
+                {/* Коммит 6: legal-страницы статические (корень сайта) — обычные
+                 * <a> вместо <Link>: в проде nginx отдаёт /privacy из dist-seo,
+                 * в dev vite-фолбэк рендерит SPA-роут Legal.jsx */}
                 Я принимаю{' '}
-                <Link
-                  to="/terms"
+                <a
+                  href="/terms"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: 'var(--accent-primary)' }}
                 >
                   условия оферты
-                </Link>{' '}
+                </a>{' '}
                 и{' '}
-                <Link
-                  to="/privacy"
+                <a
+                  href="/privacy"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: 'var(--accent-primary)' }}
                 >
                   политику конфиденциальности
-                </Link>
+                </a>
               </span>
             </label>
 

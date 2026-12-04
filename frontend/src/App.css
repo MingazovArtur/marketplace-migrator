@@ -1174,6 +1174,17 @@ tr.selected td:first-child {
   color: var(--accent-warning);
   margin: 0.75rem 0;
 }
+/* Информационный тон (Коммит 4/5: подсказки демо и claim-баннер AuthModal) */
+.alert-info {
+  background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
+  color: var(--text-primary, inherit);
+  padding: 0.9rem 1.1rem;
+  border-radius: var(--radius-md);
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
 .alert-close {
   background: none;
   border: none;
@@ -2987,4 +2998,275 @@ tr.selected td:first-child {
 
 .wizard-done h3 {
   margin: 0;
+}
+
+
+/* ==================== Публичное демо своего файла (Коммит 4, S0–S3) ==================== */
+
+.pub-demo-page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 1.5rem 1.5rem 3rem;
+}
+
+.pub-demo-card {
+  padding: 1.5rem;
+}
+
+.pub-demo-head {
+  margin-bottom: 1.25rem;
+}
+
+.pub-demo-target {
+  margin-bottom: 1rem;
+}
+
+.pub-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 2.25rem 1.5rem;
+  border: 2px dashed var(--border, #d1d5db);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent-primary) 4%, transparent);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pub-dropzone:hover,
+.pub-dropzone:focus-visible,
+.pub-dropzone-over {
+  border-color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+  outline: none;
+}
+
+.pub-dropzone-icon {
+  color: var(--accent-primary);
+  margin-bottom: 0.35rem;
+}
+
+.pub-dropzone-title {
+  margin: 0;
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+
+.pub-dropzone-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.pub-demo-error {
+  margin-top: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.pub-demo-actions {
+  margin-top: 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem 1.5rem;
+}
+
+.pub-sample-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.pub-demo-footer {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.pub-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent-primary);
+  cursor: pointer;
+  font-size: inherit;
+  text-decoration: none;
+}
+
+.pub-link-btn:hover {
+  text-decoration: underline;
+}
+
+.pub-demo-backlink {
+  margin-top: 1rem;
+}
+
+.pub-parsing-hint {
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* S2 — карточки сводки */
+.pub-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.pub-stat-card {
+  padding: 1rem 1.1rem;
+}
+
+.pub-stat-value {
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.pub-stat-ok .pub-stat-value {
+  color: var(--success, #22c55e);
+}
+
+.pub-stat-label {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  margin-top: 0.2rem;
+}
+
+.pub-stat-hint {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  margin-top: 0.15rem;
+}
+
+.pub-target-card {
+  padding: 1rem 1.1rem;
+  margin-bottom: 1.25rem;
+}
+
+.pub-target-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.pub-target-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.pub-section-title {
+  font-size: 1.15rem;
+  margin: 0 0 0.75rem;
+}
+
+/* S2 — таблица было/стало */
+.pub-ba-table {
+  width: 100%;
+  font-size: 0.9rem;
+}
+
+.pub-ba-table th,
+.pub-ba-table td {
+  padding: 0.55rem 0.7rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border, #e5e7eb);
+  vertical-align: top;
+}
+
+.pub-ba-field {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.pub-ba-changed {
+  background: color-mix(in srgb, var(--success, #22c55e) 14%, transparent);
+  font-weight: 600;
+}
+
+.pub-rules-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.pub-gate-cta {
+  margin-top: 1.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.pub-gate-note {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* Чипы проблем (язык gap-chip + тональность severity) */
+.pub-issue-chip-error {
+  border-color: color-mix(in srgb, var(--danger, #ef4444) 55%, transparent);
+}
+
+.pub-issue-chip-warning {
+  border-color: color-mix(in srgb, var(--warning, #f59e0b) 55%, transparent);
+}
+
+/* S2m — мастер маппинга */
+.pub-mapper-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.9rem 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.pub-req-mark {
+  color: var(--danger, #ef4444);
+  font-weight: 700;
+}
+
+/* S3 — гейт */
+.pub-gate-body {
+  padding: 0 1.5rem 1.5rem;
+}
+
+.pub-gate-list {
+  margin: 0.5rem 0 1rem;
+  padding-left: 1.2rem;
+}
+
+.pub-gate-list li {
+  margin-bottom: 0.3rem;
+}
+
+.pub-gate-packs {
+  margin-bottom: 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.pub-gate-packs-title {
+  width: 100%;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.pub-retry-note {
+  opacity: 0.8;
 }

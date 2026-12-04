@@ -8,6 +8,7 @@
 """
 
 import io
+from pathlib import Path
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -147,3 +148,45 @@ def test_module_attrs_for_monkeypatch():
     """Модуль _storage доступен из пакета для тестов (monkeypatch путей)."""
     assert str(_storage.TEMPLATES_DIR) == str(tf.TEMPLATES_DIR)
     assert str(_storage.INDEX_PATH) == str(tf.INDEX_PATH)
+
+
+# ==================== R42: отказ записи хранилища эталонов ====================
+
+
+def test_save_official_template_permission_denied(tmp_templates_dir, monkeypatch):
+    """Root-owned volume (R29) → не сырой PermissionError, а 503-конверт.
+
+    Регрессия R42: POST /api/export/ozon-template/upload падал 500 с
+    простынёй трейсбека; теперь — AppException TEMPLATE_STORAGE_UNAVAILABLE
+    с инструкцией (error_handler превратит его в JSON-конверт).
+    """
+    from core.exceptions import AppException
+
+    def _denied(self, mode="wb"):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "write_bytes", _denied)
+
+    with pytest.raises(AppException) as ei:
+        tf.save_official_template("Одежда", _sample_official_xlsx(), platform="ozon")
+
+    assert ei.value.status_code == 503
+    assert ei.value.error_code == "TEMPLATE_STORAGE_UNAVAILABLE"
+    assert "volumes_fix" in ei.value.message
+    assert ei.value.details.get("errno") == 13
+
+
+def test_delete_official_template_permission_denied(tmp_templates_dir, monkeypatch):
+    """Удаление эталона из недоступного на запись каталога — тот же 503-конверт."""
+    from core.exceptions import AppException
+
+    tf.save_official_template("Одежда", _sample_official_xlsx(), platform="ozon")
+
+    def _denied(self):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "unlink", _denied)
+
+    with pytest.raises(AppException) as ei:
+        tf.delete_official_template("Одежда", platform="ozon")
+    assert ei.value.error_code == "TEMPLATE_STORAGE_UNAVAILABLE"

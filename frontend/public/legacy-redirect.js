@@ -6,9 +6,9 @@
   var h = location.hash;
   if (h.indexOf('#/') !== 0) return;
   var rest = h.slice(2), q = rest.indexOf('?');
-  var path = q < 0 ? rest : rest.slice(q);
-  var query = q < 0 ? '' : rest.slice(q);
-  var pub = ['privacy','terms','help','verify-email','forgot-password','reset-password'];
-  var base = pub.indexOf(path) >= 0 ? '/app/' : '/app/';
+  var path = q < 0 ? rest : rest.slice(0, q);
+  var query = q < 0 ? '' : '?' + rest.slice(q + 1);
+  var pub = { 'privacy': '/', 'terms': '/', 'help': '/', 'verify-email': '/app/', 'forgot-password': '/app/', 'reset-password': '/app/' };
+  var base = pub[path] || '/app/';
   location.replace(base + path + query);
 })();

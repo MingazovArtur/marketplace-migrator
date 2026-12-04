@@ -6,6 +6,12 @@
  * legacy-redirect.js. Домен — env SITE_URL (дефолт https://migplace.ru);
  * lastmod — дата сборки.
  *
+ * Коммит 6 (контент-матрица): таблицы обязательных атрибутов рендерятся
+ * из снапшотов frontend/content/seo/attrs/<platform>.json (генерация —
+ * backend/tools/dump_seo_attrs.py, снапшоты коммитятся). Билд читает их
+ * БЕЗ сети и БД; отсутствующий снапшот у attr_table-блока — падение
+ * сборки (факты, а не вода).
+ *
  * Единственный источник карты legacy-редиректов — redirect-map.json.
  * Скрипт больше НЕ инлайнится в index.html (раньше копия жила в двух
  * местах и сверялась sha256 в CSP): build.mjs ГЕНЕРИРУЕТ артефакт
@@ -31,7 +37,7 @@
  * Sitemap строится из всех записей с robots без noindex (коммит 5 добавит
  * страницы — генератор уже читает массив).
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -79,6 +85,10 @@ for (const p of pages) {
   if (p.canonical !== null && !String(p.canonical).startsWith('/'))
     fail(`${where}: canonical должен быть путём «/…» или null`);
   if (!Array.isArray(p.blocks) || p.blocks.length === 0) fail(`${where}: нет блоков`);
+  // Коммит 6: FAQ — 3–5 вопросов (требование контент-матрицы)
+  const faq = p.blocks.find((b) => b.type === 'faq');
+  if (faq && (!Array.isArray(faq.items) || faq.items.length < 3 || faq.items.length > 5))
+    fail(`${where}: faq должен содержать 3–5 вопросов (сейчас ${faq.items?.length ?? 0})`);
   if (slugs.has(p.slug)) fail(`${where}: дубль slug`);
   slugs.add(p.slug);
   if (p.slug === '') homeCount += 1;
@@ -112,13 +122,26 @@ if (existsSync(incPath)) {
   console.log('  security-headers.inc вне build-контекста (docker) — сверка CSP пропущена, полный гейт в CI');
 }
 
+/* ---------- Снапшоты обязательных атрибутов (Коммит 6) ---------- */
+
+const ATTRS_DIR = join(FRONTEND, 'content', 'seo', 'attrs');
+const attrs = {};
+if (existsSync(ATTRS_DIR)) {
+  for (const f of readdirSync(ATTRS_DIR)) {
+    if (f.endsWith('.json')) {
+      const platform = f.replace('.json', '');
+      attrs[platform] = JSON.parse(readFileSync(join(ATTRS_DIR, f), 'utf8'));
+    }
+  }
+}
+
 /* ---------- Генерация dist-seo/ ---------- */
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
 const written = [];
-const ctx = { siteUrl: SITE_URL, buildDate: BUILD_DATE };
+const ctx = { siteUrl: SITE_URL, buildDate: BUILD_DATE, attrs };
 
 for (const p of pages) {
   const file = p.slug === '' ? 'index.html' : `${p.slug}.html`;

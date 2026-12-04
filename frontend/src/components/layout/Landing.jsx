@@ -53,19 +53,35 @@ const HOW_IT_WORKS = [
   },
 ];
 
-const Landing = ({ onOpenAuth }) => (
+const Landing = ({ onOpenAuth, onDemoTour }) => (
   <div className="landing">
     <section className="landing-hero">
       <h1>Универсальный перенос карточек товаров</h1>
       <p>
         Импортируйте товары из одного маркетплейса и выгружайте в другой — без ручного копирования.
       </p>
+      {/* Коммит 7: порядок CTA — «свой файл» первым (без регистрации),
+         «Демо-тур» вторым (демо-вход поднят на hero из модалки), вход третьим */}
       <div className="landing-cta">
-        <Button onClick={() => onOpenAuth('register')}>Создать аккаунт</Button>
-        <Button variant="secondary" onClick={() => onOpenAuth('login')}>
+        <Link to="/demo" className="btn btn-primary">
+          Загрузить свой файл
+        </Link>
+        <Button variant="secondary" onClick={onDemoTour}>
+          Демо-тур
+        </Button>
+        <Button variant="outline" onClick={() => onOpenAuth('login')}>
           Войти
         </Button>
       </div>
+      <p
+        style={{
+          color: 'var(--text-muted)',
+          fontSize: '0.85rem',
+          margin: '0.75rem 0 0',
+        }}
+      >
+        Демо своего файла: до 5 МБ и 50 строк, без регистрации и карты — покажем перенос до оплаты.
+      </p>
     </section>
 
     <section className="landing-features">

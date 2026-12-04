@@ -10,6 +10,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
+from core.exceptions import AppException
 from services.template_filler._common import UNIVERSAL_NAMES, _slug
 from services.template_filler._sheet_scan import _find_data_sheet, _find_header_row
 
@@ -17,6 +18,28 @@ logger = logging.getLogger(__name__)
 
 TEMPLATES_DIR = Path(os.getenv("OZON_TEMPLATES_DIR", "/app/templates/ozon"))
 INDEX_PATH = TEMPLATES_DIR / "index.json"
+
+
+def _storage_unavailable(exc: OSError) -> AppException:
+    """OSError записи эталона → 503 TEMPLATE_STORAGE_UNAVAILABLE (R42).
+
+    Причина бага: контейнеры работают под non-root `app` (R29), а volume
+    ozon_templates, созданный до этого раунда, хранит root-owned файлы —
+    write_bytes падал сырым PermissionError (500 + простыня трейсбэка).
+    Теперь — человекочитаемый конверт с инструкцией; права чинит стартовый
+    сервис volumes_fix (docker-compose*.yml) при следующем `docker compose up`.
+    """
+    return AppException(
+        message=(
+            f"Каталог эталонных шаблонов недоступен для записи: {TEMPLATES_DIR} "
+            "(файлы принадлежат root после перехода на non-root контейнеры). "
+            "Перезапустите стек: docker compose up -d — стартовый сервис volumes_fix "
+            "исправит права на volume. При ручном запуске: chown -R app:app <каталог>."
+        ),
+        status_code=503,
+        error_code="TEMPLATE_STORAGE_UNAVAILABLE",
+        details={"dir": str(TEMPLATES_DIR), "errno": exc.errno},
+    )
 
 
 def _make_key(platform: str, category_name: str) -> str:
@@ -68,8 +91,11 @@ def _load_index() -> dict[str, dict]:
 
 
 def _save_index(index: dict[str, dict]) -> None:
-    TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-    INDEX_PATH.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+        INDEX_PATH.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as e:
+        raise _storage_unavailable(e) from e
 
 
 def _count_columns(data: bytes) -> int | None:
@@ -190,7 +216,13 @@ def save_official_template(
     if owner and owner != key:
         fname = f"{pl}_{_slug(cat)}_{abs(hash(key)) % 10000}.xlsx"
 
-    (TEMPLATES_DIR / fname).write_bytes(data)
+    try:
+        # R42: PermissionError (root-owned volume R29) → 503 с инструкцией,
+        # а не сырой 500 с трейсбеком
+        (TEMPLATES_DIR / fname).write_bytes(data)
+    except OSError as e:
+        logger.error("Запись эталона %s в %s не удалась: %s", fname, TEMPLATES_DIR, e)
+        raise _storage_unavailable(e) from e
     meta = {
         "platform": pl,
         "category_name": cat,
@@ -219,7 +251,11 @@ def delete_official_template(category_name: str, platform: str = "ozon") -> bool
                 break
     _save_index(idx)
     if meta and (TEMPLATES_DIR / meta["file"]).exists():
-        (TEMPLATES_DIR / meta["file"]).unlink()
+        try:
+            (TEMPLATES_DIR / meta["file"]).unlink()
+        except OSError as e:
+            logger.error("Удаление эталона %s не удалось: %s", meta["file"], e)
+            raise _storage_unavailable(e) from e
         return True
     return False
 

@@ -858,3 +858,80 @@ PUBLIC_FREE_SKU, PUBLIC_PACKS_TEASER).
 сценариев ТЗ (лимиты, форматы, magic-bytes, 410, идемпотентный claim,
 CSV cp1251, unknown-шаблон, баны, Redis down, beacon, PRICE_RULES,
 запрещённые фото-хостинги).
+
+## 11. Публичное демо: фронтенд S0–S3 и claim (Коммиты 4–5)
+
+Гостевой маршрут `/demo` (в проде `/app/demo`, в dev `/`): аноним загружает
+свой файл и видит ценность переноса до регистрации.
+
+### Компоненты
+
+- `src/api/public.js` — обёртки `/api/public/*`: `credentials: 'omit'`,
+  БЕЗ CSRF-заголовка (анон не таскает куку сессии), конверт ошибок →
+  `PublicApiError {code, status, retryAfter}` (429 несёт Retry-After).
+  `claimPreview` — единственный метод С кукой и CSRF (auth-эндпоинт).
+- `src/hooks/usePublicPreview.js` — машина состояний:
+  `upload (S0) → parsing (S1) → mapping (S2m, unknown-шаблон) | value (S2)
+  → gate (S3)`. Токен — в `sessionStorage['mm_pub_token']` (НЕ в URL);
+  resume при монтировании `/demo` (410 → тихий сброс в S0). Beacon
+  `preview_view` шлётся ровно один раз на просмотр (ref-guard),
+  `gate_click` — при открытии гейта.
+- `src/components/public/` — PublicDemoPage (оркестратор), UploadZone
+  (drag-drop + предпроверки ≤5 МБ/расширение + sample-селектор),
+  ColumnMapper (unknown-шаблон), ValueScreen (сводка/issue-чипы/цель/
+  было→стало/правила), IssuesChips (визуальный язык gap-chip),
+  BeforeAfterTable, GateModal.
+- Claim-мост (Коммит 5): AuthModal показывает баннер при живом токене демо;
+  эффект в `App.jsx` после входа вызывает `POST …/claim` (идемпотентность —
+  Lua CAS на бэкенде, Коммит 2): успех → тост «Перенесено N (M)» →
+  `/products`; 410 → «Сессия истекла» → `/demo`; 409/503 → один ретрай,
+  затем тост-ошибка. Ссылка `?claim=<token>` сохраняет токен в
+  sessionStorage и чистит query. Beacon `register_from_public` — после
+  успешного claim.
+
+### События воронки (дубль для фронтенда)
+
+preview_view, gate_click, register_from_public — клиентские beacon
+(whitelist на бэкенде); серверные public_* — см. §10. Админка: секция
+«Воронка публичного демо» (Коммит 7, I4) в /admin — таблица дни × события
+и конверсии upload→preview→gate→claim из `GET /api/admin/funnel?days=14`.
+
+## 12. SEO-контент-матрица (Коммит 6)
+
+- `frontend/tools/seo/pages.json` — 22 записи: главная, legal
+  (/privacy, /terms, /help — статика корня), 12 страниц направлений
+  (/perenos-<src>-<dst> ×6, /shablon-<dst>-iz-<src> ×6), 4 страницы
+  ошибок загрузки, /pricing, 404. Индексируемых — 21 (404 — noindex).
+- Таблицы обязательных атрибутов — из снапшотов
+  `frontend/content/seo/attrs/<platform>.json` (коммитятся; генерация —
+  `cd backend && python tools/dump_seo_attrs.py`, bootstrap-режим берёт
+  базовые колонки из xlsx_generator, на стенде со спеками — из БД).
+  Билд падает, если у attr_table-блока нет снапшота.
+- FAQ — блок `faq` (details/summary, без JS) + FAQPage JSON-LD; гейт
+  билда требует 3–5 вопросов.
+- Редиректы легаси-хэшей: `redirect-map.json` теперь per-page базы
+  (privacy/terms/help → `/`, email-страницы → `/app/`); артефакт
+  `public/legacy-redirect.js` перегенерируется build.mjs (дрифт-гейт —
+  vitest + CI).
+- nginx: `location / { try_files $uri $uri/ $uri.html =404; }` — чистые
+  URL статических страниц. SPA-роуты /privacy /terms /help остаются как
+  dev-фолбэк (vite fallback) и noindex-копия под /app/….
+
+## 13. volumes_fix: права на volume после R29 (R42)
+
+Причина: контейнеры non-root (R29), а volume'ы `media`/`ozon_templates`,
+созданные ДО перехода, хранят root-owned файлы — запись эталона падала
+`PermissionError` (500). Фикс в двух слоях:
+
+1. **Автозащита при старте** — one-shot сервис `volumes_fix` в
+   docker-compose.yml и docker-compose.prod.yml: стартует от root
+   (`user: "0:0"`), делает `find … ! -user app -exec chown app:app {} +`
+   (после первого запуска — чистый scan без chown), завершается;
+   backend ждёт `service_completed_successfully`.
+2. **Понятная ошибка вместо трейсбека** — `_storage.py` оборачивает
+   запись/удаление эталона: OSError → 503 TEMPLATE_STORAGE_UNAVAILABLE с
+   инструкцией (регресс-тесты в test_template_filler_split.py).
+
+Разовое лечение живого стенда без пересборки:
+`docker compose run --rm -u 0 backend chown -R app:app /app/templates/ozon /app/media`
+(или просто `docker compose up -d` — volumes_fix сделает сам).

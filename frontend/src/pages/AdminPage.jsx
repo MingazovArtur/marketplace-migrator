@@ -3,6 +3,9 @@ import Button from '../components/common/Button';
 import Icon from '../components/icons';
 import { api } from '../api';
 import { PLATFORMS } from '../utils/platformUtils';
+/* Коммит 7 (I4): воронка публичного превью — отдельная секция админки
+ * (загрузка/обновление независимо от остальной страницы). */
+import FunnelSection from '../components/admin/FunnelSection';
 
 /* Админ-панель: пользователи, статистика сервиса, журнал доступа.
  * Маршрут /admin доступен только роли admin (проверка и в App.jsx,
@@ -175,6 +178,9 @@ const AdminPage = ({ user, onNotify }) => {
               </div>
             </div>
           )}
+
+          {/* ==== Воронка публичного демо (Коммит 7, I4) ==== */}
+          <FunnelSection />
 
           {/* ==== Пользователи ==== */}
           <div className="card" style={{ padding: '1.25rem', marginBottom: '1rem' }}>

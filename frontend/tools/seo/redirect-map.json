@@ -1,6 +1,12 @@
 {
-  "_comment": "Единственный источник карты legacy-редиректов хэш-ссылок (Round 38, коммит 1 «SEO-инфра»; ревью Коммита 2, I3 — артефактная модель). Отсюда tools/seo/build.mjs генерирует АРТЕФАКТ frontend/public/legacy-redirect.js (рендерер — tools/seo/redirect-script.mjs): index.html и страницы dist-seo подключают его внешним тегом script src=/legacy-redirect.js (CSP: script-src 'self', без sha256-хэшей). Руками артефакт не правится: после правки карты — node tools/seo/build.mjs; дрифт (правка карты без перегенерации) ловят vitest-тест redirect-map.drift.test.mjs (npm test) и CI-шаг «Дрифт-гейт» (перегенерация + git diff --exit-code). Сборка — до vite build (package.json), чтобы артефакт из public/ попал в dist/. В коммите 5 (статические privacy/terms/help) public_base переключится с '/app/' на '/': правка в одном месте — перегенерация обновит артефакт везде.",
-  "public": ["privacy", "terms", "help", "verify-email", "forgot-password", "reset-password"],
-  "public_base": "/app/",
+  "_comment": "Единственный источник карты legacy-редиректов хэш-ссылок (Round 38, коммит 1 «SEO-инфра»; ревью Коммита 2, I3 — артефактная модель; Коммит 6 — per-page базы). Отсюда tools/seo/build.mjs генерирует АРТЕФАКТ frontend/public/legacy-redirect.js (рендерер — tools/seo/redirect-script.mjs): index.html и страницы dist-seo подключают его внешним тегом script src=/legacy-redirect.js (CSP: script-src 'self', без sha256-хэшей). Руками артефакт не правится: после правки карты — node tools/seo/build.mjs; дрифт ловят vitest-тест redirect-map.drift.test.mjs (npm test) и CI-шаг «Дрифт-гейт» (перегенерация + git diff --exit-code). Сборка — до vite build (package.json), чтобы артефакт из public/ попал в dist/. Коммит 6: public — объект «страница → база»: privacy/terms/help переехали на статические страницы корня ('/'), verify-email/forgot-password/reset-password остаются SPA-роутами ('/app/'); все прочие пути — app_base.",
+  "public": {
+    "privacy": "/",
+    "terms": "/",
+    "help": "/",
+    "verify-email": "/app/",
+    "forgot-password": "/app/",
+    "reset-password": "/app/"
+  },
   "app_base": "/app/"
 }

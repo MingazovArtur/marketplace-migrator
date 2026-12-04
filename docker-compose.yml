@@ -61,6 +61,24 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # R42: чин прав на volume'ах media/ozon_templates ДО старта приложений.
+  # Volume'ы, созданные до R29 (переход на non-root `app`), хранят root-owned
+  # файлы — запись эталонного шаблона падала PermissionError (500). Сервис
+  # стартует от root, делает chown только файлам НЕ пользователя app (после
+  # первого запуска — чистый scan без единого chown) и завершается.
+  volumes_fix:
+    image: marketplace_backend:latest
+    pull_policy: never
+    container_name: marketplace_volumes_fix
+    user: "0:0"
+    command: >
+      sh -c 'find /app/media /app/templates/ozon ! -user app -exec chown app:app {} +
+      && echo "volumes_fix: права на media/ozon_templates проверены"'
+    volumes:
+      - media:/app/media
+      - ozon_templates:/app/templates/ozon
+    restart: "no"
+
   backend:
     build:
       context: ./backend
@@ -92,6 +110,8 @@ services:
       redis:
         condition: service_healthy
       migrate:
+        condition: service_completed_successfully
+      volumes_fix:
         condition: service_completed_successfully
     restart: unless-stopped
 

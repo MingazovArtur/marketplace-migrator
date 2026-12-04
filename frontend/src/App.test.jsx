@@ -7,7 +7,8 @@ import App from './App';
 
 /* Smoke-тест App: связка «роутер + кэш + layout». Мокаем агрегатор api —
  * из сетевых вызовов при маунте нужны только getMe/getStats/getProducts/
- * getGaps/getSpecNames/getEditHistory, остальные сработают по кликам. */
+ * getGaps/getSpecNames/getEditHistory, остальные сработают по кликам.
+ * Коммит 5: claimPreview/sendEvent — перенос товаров из публичного демо. */
 vi.mock('./api', () => ({
   API_URL: '/api',
   api: {
@@ -17,6 +18,10 @@ vi.mock('./api', () => ({
     getGaps: vi.fn(),
     getSpecNames: vi.fn(),
     getEditHistory: vi.fn(),
+    claimPreview: vi.fn(),
+    demoLogin: vi.fn(),
+    sendEvent: vi.fn(),
+    getAdminFunnel: vi.fn(),
   },
 }));
 
@@ -105,5 +110,61 @@ describe('App (smoke: маршруты + TanStack Query)', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: 'Товары' })).toBeInTheDocument()
     );
+  });
+
+  /* ==================== Коммит 4/5: публичное демо и claim ==================== */
+
+  it('гость на /demo видит страницу демо (S0), /preview редиректит туда же', async () => {
+    api.getMe.mockRejectedValue(new Error('Не авторизован (HTTP 401)'));
+    renderApp('/demo');
+
+    await waitFor(() => {
+      expect(screen.getByText(/Демо: перенесите свои товары/i)).toBeInTheDocument();
+    });
+  });
+
+  it('claim-эффект: после входа с токеном демо переносит товары и чистит sessionStorage', async () => {
+    sessionStorage.setItem('mm_pub_token', 'tok-42');
+    api.claimPreview.mockResolvedValue({ products_created: 5, products_updated: 2 });
+
+    renderApp('/');
+    // authChecked → isAuthenticated → эффект запускает claim
+    await waitFor(() => expect(api.claimPreview).toHaveBeenCalledWith('tok-42'));
+    await waitFor(() =>
+      expect(screen.getByText(/Перенесено 5 товаров \(2 обновлено\)/)).toBeInTheDocument()
+    );
+    expect(sessionStorage.getItem('mm_pub_token')).toBeNull();
+    // beacon регистрации из публичного гейта
+    expect(api.sendEvent).toHaveBeenCalledWith('register_from_public', { token: 'tok-42' });
+  });
+
+  it('claim 410: тост «Сессия демо истекла» и возврат на /demo', async () => {
+    sessionStorage.setItem('mm_pub_token', 'tok-dead');
+    const e = new Error('Сессия демо истекла (HTTP 410)');
+    e.status = 410;
+    api.claimPreview.mockRejectedValue(e);
+
+    renderApp('/');
+    await waitFor(() => expect(api.claimPreview).toHaveBeenCalledWith('tok-dead'));
+    await waitFor(() =>
+      expect(screen.getByText(/Сессия демо истекла/)).toBeInTheDocument()
+    );
+    expect(sessionStorage.getItem('mm_pub_token')).toBeNull();
+  });
+
+  it('claim 503: один ретрай, затем тост-ошибка', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    sessionStorage.setItem('mm_pub_token', 'tok-503');
+    const e = new Error('Хранилище недоступно (HTTP 503)');
+    e.status = 503;
+    api.claimPreview.mockRejectedValueOnce(e).mockRejectedValueOnce(e);
+
+    renderApp('/');
+    await waitFor(() => expect(api.claimPreview).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.claimPreview).toHaveBeenCalledTimes(2)); // ретрай
+    await waitFor(() =>
+      expect(screen.getByText(/Не удалось перенести товары из демо/)).toBeInTheDocument()
+    );
+    vi.useRealTimers();
   });
 });

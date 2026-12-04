@@ -48,12 +48,25 @@ describe('дрифт-гейт карты legacy-редиректов (I3)', () =
     expect(cspInc).not.toContain("'sha256-");
   });
 
-  it('карта валидна: public — непустой список без дублей, базы с ведущим /', () => {
-    expect(Array.isArray(map.public)).toBe(true);
-    expect(map.public.length).toBeGreaterThan(0);
-    expect(new Set(map.public).size).toBe(map.public.length);
-    for (const base of [map.public_base, map.app_base]) {
+  it('карта валидна (Коммит 6 — per-page базы): public — объект без дублей, базы с ведущим /', () => {
+    expect(map.public).toBeTypeOf('object');
+    expect(Array.isArray(map.public)).toBe(false);
+    expect(Object.keys(map.public).length).toBeGreaterThan(0);
+    for (const [page, base] of Object.entries(map.public)) {
+      expect(page).toMatch(/^[\w-]+$/);
       expect(base).toMatch(/^\/[\w-]*\/?$/);
+    }
+    expect(map.app_base).toMatch(/^\/[\w-]*\/?$/);
+  });
+
+  it('legal/help ведут на статические страницы корня, email-страницы остаются в SPA', () => {
+    // Коммит 6: privacy/terms/help — статика dist-seo (try_files $uri.html),
+    // verify-email/forgot-password/reset-password — гостевые SPA-роуты /app/…
+    for (const page of ['privacy', 'terms', 'help']) {
+      expect(map.public[page]).toBe('/');
+    }
+    for (const page of ['verify-email', 'forgot-password', 'reset-password']) {
+      expect(map.public[page]).toBe('/app/');
     }
   });
 });

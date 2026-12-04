@@ -66,6 +66,12 @@ const ForgotPasswordPage = lazy(() =>
 const ResetPasswordPage = lazy(() =>
   import('./pages/EmailPages').then((m) => ({ default: m.ResetPasswordPage }))
 );
+/* ✅ Коммит 4: анонимное демо своего файла — гостевой маршрут /demo.
+ * Тяжёлые компоненты демо уходят в отдельный чанк: главная гостевая
+ * страница не распухает. */
+const PublicDemoPage = lazy(() => import('./components/public/PublicDemoPage'));
+/* Токен демо-сессии (sessionStorage) — читаем в App и AuthModal (Коммит 5) */
+import { TOKEN_STORAGE_KEY } from './hooks/usePublicPreview';
 
 /* Заглушка Suspense: единый стиль с внутристранничными спиннерами */
 const ViewFallback = () => (
@@ -425,6 +431,108 @@ function App() {
   // ==================== Обработчики авторизации ====================
   const openAuth = useCallback((tab) => setAuthTab(tab || 'login'), []);
 
+  /* ✅ Коммит 4: «Демо-тур» — существующий демо-вход без своего файла.
+   * Кнопка живёт на лендинге и на /demo; при недоступности демо-входа
+   * падаем в обычную модалку входа (там тоже есть демо-кнопка). */
+  const handleDemoTour = useCallback(async () => {
+    try {
+      const data = await api.demoLogin();
+      await handleLogin(data?.access_token);
+    } catch {
+      openAuth('login');
+    }
+  }, [handleLogin, openAuth]);
+
+  /* ==================== Claim демо-товаров (Коммит 5) ====================
+   * После регистрации/входа из гейта переносим товары превью в аккаунт:
+   *   успех                 → тост «Перенесено N (M обновлено)» → /products;
+   *   created==0/updated==0 → тост «Товары уже в вашем аккаунте»;
+   *   410 SESSION_EXPIRED   → тост «Сессия демо истекла» → /demo;
+   *   409/503               → один ретрай, затем тост-ошибка (→ /demo).
+   * Идемпотентность на бэкенде (claim_cas): повторный вход с тем же token
+   * не дублирует товары. claimDoneRef страхует от повторного эффекта. */
+  const claimDoneRef = useRef(null);
+
+  const runClaim = useCallback(
+    async (token, isRetry = false) => {
+      let res;
+      try {
+        res = await api.claimPreview(token);
+      } catch (e) {
+        if (e?.status === 410) {
+          setMessage('ℹ️ Сессия демо истекла — загрузите файл заново');
+          try {
+            sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+          } catch {
+            /* noop */
+          }
+          navigate('/demo');
+          return;
+        }
+        /* 409/503: один ретрай (СУТИ не меняет, но спасает от секундного
+         * сбоя Redis при регистрации) */
+        if ((e?.status === 409 || e?.status === 503) && !isRetry) {
+          await new Promise((r) => setTimeout(r, 800));
+          return runClaim(token, true);
+        }
+        setMessage(`❌ Не удалось перенести товары из демо: ${e?.message || 'ошибка'}`);
+        navigate('/demo');
+        return;
+      }
+
+      try {
+        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      } catch {
+        /* noop */
+      }
+      /* Регистрация прошла из публичного гейта — событие воронки */
+      api.sendEvent?.('register_from_public', { token });
+      if ((res?.products_created ?? 0) === 0 && (res?.products_updated ?? 0) === 0) {
+        setMessage('ℹ️ Товары уже в вашем аккаунте');
+      } else {
+        setMessage(
+          `✅ Перенесено ${res?.products_created ?? 0} товаров (${res?.products_updated ?? 0} обновлено) — файл можно скачать на странице «Товары»`,
+        );
+      }
+      navigate('/products');
+    },
+    [navigate],
+  );
+
+  /* Уже авторизованный пользователь с живым токеном демо (букмарк,
+   * повторный вход, ?claim=) — авто-перенос */
+  useEffect(() => {
+    if (!authChecked || !isAuthenticated) return;
+    let token = null;
+    try {
+      token = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    } catch {
+      token = null;
+    }
+    if (!token || claimDoneRef.current === token) return;
+    claimDoneRef.current = token;
+    runClaim(token);
+  }, [authChecked, isAuthenticated, runClaim]);
+
+  /* Ссылка ?claim=<token> (из письма/букмарка): гостю — сохранить токен
+   * и показать демо; авторизованному — авто-claim сделает эффект выше.
+   * Query чистим сразу (токен не должен жить в URL — историей не делимся). */
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const qToken = params.get('claim');
+    if (!qToken) return;
+    params.delete('claim');
+    const rest = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : ''));
+    try {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, qToken);
+    } catch {
+      /* приватный режим — продолжим без resume */
+    }
+    if (!isAuthenticated) navigate('/demo', { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ==================== Истёкшая сессия (R30, С-3 ревью) ====================
   // doFetch диспатчит 'auth:expired' при 401 на бизнес-эндпоинте (api/client.js):
   // выходим из «залогиненного» UI и сразу показываем модалку входа.
@@ -504,7 +612,18 @@ function App() {
       <div className="public-layout">
         <TopBar isAuthenticated={false} onOpenAuth={openAuth} />
         <Routes>
-          <Route path="/" element={<Landing onOpenAuth={openAuth} />} />
+          <Route path="/" element={<Landing onOpenAuth={openAuth} onDemoTour={handleDemoTour} />} />
+          {/* ✅ Коммит 4: анонимное демо своего файла (S0–S3) */}
+          <Route
+            path="/demo"
+            element={
+              <Suspense fallback={<ViewFallback />}>
+                <PublicDemoPage onOpenAuth={openAuth} onDemoTour={handleDemoTour} />
+              </Suspense>
+            }
+          />
+          {/* Легаси-путь анонимного превью — всегда в актуальное демо */}
+          <Route path="/preview" element={<Navigate to="/demo" replace />} />
           <Route
             path="/privacy"
             element={
@@ -543,7 +662,6 @@ function App() {
       </div>
     );
   }
-
   // ==================== Рабочий режим ====================
   return (
     <div className="app-layout">
