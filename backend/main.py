@@ -40,6 +40,7 @@ from routers import (
     photos,
     products,
     profiles,
+    public,  # /api/public/* — анонимный превью-контур (Коммит 2)
     stats,
     templates,
     tnved,
@@ -295,6 +296,7 @@ app.include_router(tnved.router)
 app.include_router(profiles.router)  # профили миграции (площадка + дефолты)
 app.include_router(admin.router)  # админ-панель: пользователи/роли/статистика
 app.include_router(analytics.router)  # аналитика селлера: заполненность/категории/правки
+app.include_router(public.router)  # публичный превью-контур (Коммит 2)
 
 # ============================================================
 # Статика: раздача скачанных фото

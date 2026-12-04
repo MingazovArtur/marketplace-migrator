@@ -423,3 +423,31 @@ class BulkEditSnapshot(Base):
     payload = Column(JSON, nullable=False)
 
     user = relationship("User", backref="bulk_edit_snapshots")
+
+
+class ProductEvent(Base):
+    """Событие воронки публичного превью (Коммит 2).
+
+    Единый журнал серверных событий контура (public_upload, public_parse_ok,
+    public_claim_ok, …) и клиентских beacon-событий (preview_view, gate_click,
+    register_from_public — приходят через POST /api/public/event и сверяются
+    с whitelist в services/funnel.py).
+
+    user_id ON DELETE SET NULL: удаление пользователя не стирает метрику
+    воронки — история анонимного трафика живёт дольше аккаунтов.
+    ip_hash — sha256(ip + SECRET_KEY)[:16]: считаем уникальных посетителей,
+    не храня сами IP (152-ФЗ).
+    """
+
+    __tablename__ = "product_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime, default=utcnow, index=True)
+    event = Column(String(40), nullable=False, index=True)
+    # token сессии превью (secrets.token_urlsafe(24) — ≤ 32 симв.)
+    session_token = Column(String(48), nullable=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    ip_hash = Column(String(16), nullable=True)
+    props = Column(JSON, default=dict)

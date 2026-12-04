@@ -83,6 +83,8 @@ async def app_exception_handler(request: Request, exc: AppException):
             error_code=exc.error_code,
             details=exc.details,
         ),
+        # Коммит 2: AppException может нести заголовки (Retry-After у 429 и т.п.)
+        headers=getattr(exc, "headers", None),
     )
 
 

@@ -132,6 +132,24 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = ""
     ADMIN_PASSWORD: str = ""
 
+    # --- Публичный превью-контур (Коммит 2) ---
+    # Анонимный «попробовать до регистрации»: загрузка файла ≤50 строк,
+    # превью миграции без записи в БД, claim — перенос в аккаунт после
+    # регистрации. Полное описание: docs/engineering.md, services/public_preview.py.
+    PUBLIC_DEMO_ENABLED: bool = True
+    PUBLIC_MAX_FILE_SIZE_MB: int = 5
+    PUBLIC_MAX_ROWS: int = 50
+    PUBLIC_TTL_HOURS: int = 24
+    PUBLIC_PAYLOAD_MAX_BYTES: int = 1_500_000
+    PUBLIC_UPLOAD_PER_DAY: int = 5
+    PUBLIC_FREE_SKU: int = 10
+    # Тизер пакетов для гейта (JSON-строка — как CORS_ORIGINS, чтобы .env
+    # не требовал кавычек и экранирования)
+    PUBLIC_PACKS_TEASER: str = (
+        '[{"sku": 100, "price_rub": 990}, {"sku": 500, "price_rub": 2490},'
+        ' {"sku": 2000, "price_rub": 6990}]'
+    )
+
     # --- Пути ---
     BASE_DIR: Path = Path(__file__).resolve().parent.parent
 

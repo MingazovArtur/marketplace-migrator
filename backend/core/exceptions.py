@@ -7,7 +7,12 @@ from typing import Any
 
 
 class AppException(Exception):
-    """Базовое исключение приложения."""
+    """Базовое исключение приложения.
+
+    headers (Коммит 2): опциональные HTTP-заголовки ответа — нужны, например,
+    для Retry-After у 429 RATE_LIMITED публичного контура. Обработчик в
+    core/error_handler.py прокидывает их в JSONResponse.
+    """
 
     def __init__(
         self,
@@ -15,11 +20,13 @@ class AppException(Exception):
         status_code: int = 500,
         error_code: str = "INTERNAL_ERROR",
         details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ):
         self.message = message
         self.status_code = status_code
         self.error_code = error_code
         self.details = details or {}
+        self.headers = headers
         super().__init__(message)
 
 

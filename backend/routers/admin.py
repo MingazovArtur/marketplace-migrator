@@ -254,3 +254,18 @@ def access_logs(
         }
     finally:
         db.close()
+
+
+@router.get("/funnel")
+def admin_funnel(
+    days: int = Query(14, ge=1, le=90),
+    current_user: User = Depends(get_current_admin_user),
+):
+    """Сводка воронки публичного превью (Коммит 2).
+
+    События пишут роуты /api/public/* (серверные) и POST /api/public/event
+    (клиентские beacon); агрегация — services/funnel.funnel_summary().
+    """
+    from services.funnel import funnel_summary
+
+    return {"success": True, **funnel_summary(days)}

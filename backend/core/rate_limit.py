@@ -9,17 +9,19 @@ Rate limiting на уровне приложения.
 import ipaddress
 import logging
 
-import redis
 from fastapi import HTTPException, Request, status
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 
 from core.config import settings
+from core.redis_client import redis_client
 
 logger = logging.getLogger(__name__)
 
-# Redis для хранения счётчиков и банов
-_redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+# Redis для хранения счётчиков и банов — ОБЩИЙ клиент приложения
+# (core/redis_client.py, Коммит 2): раньше здесь создавался собственный пул,
+# теперь rate-limit, кэш и публичный превью-контур делят один пул соединений
+_redis_client = redis_client
 
 # R-35 (В-7 ревью): атомарный INCR + EXPIRE. Раньше это были два отдельных
 # вызова: процесс, умерший между ними, оставлял счётчик violations:* без TTL

@@ -789,3 +789,65 @@ git push --force --mirror
 Правило: новая находка ревью попадает в таблицу в тот же день, закрывший
 коммит — в колонку «Чем закрыто». Отложенные пункты переносятся в
 бэклог задачи, а не живут в голове.
+
+## 10. Публичный превью-контур (Коммит 2)
+
+Анонимная «песочница» до регистрации: загрузил файл маркетплейса → превью
+миграции (категории, валидация, заполненность, правила цен) → регистрация
+→ claim (перенос товаров в аккаунт). Ничего не пишется в БД до claim.
+
+### Точки входа
+
+| Метод/путь | Auth | Лимит | Назначение |
+|---|---|---|---|
+| GET /api/public/config | нет | 60/min/IP | флаги, лимиты, площадки, гейт |
+| POST /api/public/preview | нет | 5/day + 1/10sec/IP | файл → 201 {token, payload} |
+| GET /api/public/preview/{token} | нет | 60/min/IP | payload повторно |
+| POST /api/public/preview/{token}/target | нет | 30/min/IP | пересчёт по новой цели |
+| POST /api/public/preview/{token}/columns | нет | 30/min/IP | маппинг unknown-шаблона |
+| POST /api/public/preview/{token}/claim | да | 10/min/user | перенос в аккаунт (идемпотентен) |
+| GET /api/public/sample?platform= | нет | 30/min/IP | эталонный XLSX (кэш неделя) |
+| POST /api/public/event | нет | 60/min/IP | beacon клиентских событий |
+| GET /api/admin/funnel?days=14 | admin | — | сводка воронки |
+
+Все публичные ответы: `Cache-Control: no-store`, без Set-Cookie. Суточный
+и антибурст лимиты загрузок считаются вручную (Redis-счётчики
+`pubprev:rl:*`) — код RATE_LIMITED в конверте + Retry-After.
+
+### Устройство
+
+- `services/public_preview.py` — весь пайплайн: валидация файла (расширение
+  + magic-bytes + размер), лимит строк, детекция источника (скоринг по 7
+  парсерам + маркеры шапки), сборка payload, Redis-сессии `pubprev:{token}`
+  (TTL = PUBLIC_TTL_HOURS, бюджет PUBLIC_PAYLOAD_MAX_BYTES), claim через
+  тот же персист, что файловый импорт (`_persist_imported_products`).
+- `services/funnel.py` — события `product_events` (fire-and-forget,
+  ошибки логируются, запрос не роняется) + агрегация для админки.
+  ip_hash = sha256(ip + SECRET_KEY)[:16] — сами IP не храним (152-ФЗ).
+- `routers/public/` — `_preview.py` / `_claim.py` / `_misc.py` (структура
+  как у routers/products/).
+- `core/redis_client.py` — ЕДИНЫЙ Redis-клиент: раньше отдельные пулы
+  создавали rate_limit, cache_service, specs_monitor и demo_data; теперь
+  публичный контур берёт общий клиент, не плодя пятый пул.
+- Redis недоступен → 503 PUBLIC_STORE_UNAVAILABLE только на публичных
+  роутах (fail-closed); авторизованный контур не трогаем — баны/лимиты
+  там по-прежнему fail-open.
+
+### Sample-файлы
+
+`backend/static/samples/{ozon,wildberries,yandex,magnit}.xlsx` — эталонные
+файлы, которые гарантированно детектятся правильной площадкой. Генерация:
+`cd backend && python tools/make_samples.py` (после изменения демо-данных
+перегенерировать и закоммитить — файлы статичны и кэшируются на неделю).
+
+### Конфиг
+
+Все настройки — `PUBLIC_*` в `core/config.py` и `.env.example`
+(PUBLIC_DEMO_ENABLED, PUBLIC_MAX_FILE_SIZE_MB, PUBLIC_MAX_ROWS,
+PUBLIC_TTL_HOURS, PUBLIC_PAYLOAD_MAX_BYTES, PUBLIC_UPLOAD_PER_DAY,
+PUBLIC_FREE_SKU, PUBLIC_PACKS_TEASER).
+
+Тесты: `tests/e2e/test_public_preview_flow.py` — обязательный набор
+сценариев ТЗ (лимиты, форматы, magic-bytes, 410, идемпотентный claim,
+CSV cp1251, unknown-шаблон, баны, Redis down, beacon, PRICE_RULES,
+запрещённые фото-хостинги).
