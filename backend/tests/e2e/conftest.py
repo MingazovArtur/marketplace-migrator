@@ -31,17 +31,24 @@ bootstrap_initial_admin при import main в такой конфигураци�
 import io
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 # --- Окружение выставляем ДО импорта любых модулей приложения -------------
-# (родительский tests/conftest.py уже задал тестовый Postgres-URL — здесь
-# он осознанно переопределяется на SQLite для этого процесса pytest)
+# (родительский tests/conftest.py уже задал sqlite-URL для юнит-тестов — здесь
+# он осознанно переопределяется на файл SQLite для этого процесса pytest)
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-_E2E_TMP = Path(os.environ.get("E2E_TMP_DIR", "/tmp/mm-e2e")).resolve()
+# Round 39b: без хардкода /tmp (на Windows Path("/tmp/…") резолвится в C:\tmp\…,
+# создание каталога в корне диска может требовать прав администратора) —
+# по умолчанию системный temp-каталог: /tmp на Linux/macOS, %TEMP% на Windows.
+# Переопределяется переменной E2E_TMP_DIR.
+_E2E_TMP = Path(
+    os.environ.get("E2E_TMP_DIR", str(Path(tempfile.gettempdir()) / "mm-e2e"))
+).resolve()
 _E2E_TMP.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = _E2E_TMP / "mm_e2e.db"

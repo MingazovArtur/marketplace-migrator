@@ -1,0 +1,53 @@
+# ============================================================
+# Зависимости для ЛОКАЛЬНОГО запуска тестов (Round 39b).
+#
+# Зачем отдельный файл: requirements.txt тянет Postgres-драйверы
+# (psycopg2-binary, asyncpg), которые ТЕСТАМ не нужны — юнит-тесты
+# работают на чистых функциях и стабах (tests/conftest.py с Round 39b
+# ставит sqlite-URL), E2E (Round 39) поднимают полное приложение на
+# sqlite+aiosqlite. На Windows и свежих Python (3.14+) колёс у этих
+# драйверов может не быть, их сборка падает и ломает установку всего
+# списка целиком (pip прерывается — остаются неустановленными и пакеты
+# ниже по списку, например aiosqlite).
+#
+# Установка:  pip install -r requirements-test.txt
+# Запуск:     python -m pytest                            (юнит + E2E)
+#             python -m pytest tests --ignore=tests/e2e  (юнит)
+#             python -m pytest tests/e2e                  (E2E)
+#             (или make test / test-unit / test-e2e)
+#
+# ПРАВИЛО СИНХРОНИЗАЦИИ: это requirements.txt БЕЗ psycopg2-binary и
+# asyncpg, плюс pytest / pytest-asyncio из requirements-dev.txt.
+# При изменении requirements.txt или requirements-dev.txt — обновить
+# здесь вручную: CI файл НЕ использует (ставит полный набор), дрейф
+# ловится только ревью.
+# ============================================================
+
+# ===== Копия requirements.txt (минус Postgres-драйверы) =====
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.14.3
+pydantic-settings>=2.2.1
+python-multipart>=0.0.33         # загрузка файлов (FastAPI UploadFile)
+httpx>=0.27.0                    # core/ssrf.py, парсеры, connectors/* (async)
+openpyxl>=3.1.5                  # генерация/чтение xlsx (парсеры — без pandas: parsers/tables.py)
+Pillow>=10.0.0                   # WebP-миниатюры /media/thumbs (services/media_service.py)
+sqlalchemy>=2.1.8
+greenlet>=3.0.0                  # нужен SQLAlchemy для async-движка
+aiosqlite>=0.20.0                # локальная разработка без Postgres (sqlite+aiosqlite)
+alembic>=1.13.0                  # миграции (CLI: alembic upgrade head в Dockerfile.prod)
+celery>=5.7.0
+redis>=5.0.0
+kombu>=5.7.0                     # прямой импорт в celery_app.py
+python-jose[cryptography]>=3.3.0  # JWT
+bcrypt>=5.0.0                     # хэширование паролей
+cryptography>=50.0.2              # Fernet для ключей маркетплейсов (core/crypto.py)
+slowapi>=0.1.9                    # limits подтянется транзитивно
+sentry-sdk>=2.0.0
+aiosmtplib>=3.0.0                 # SMTP (async)
+jinja2>=3.1.6                     # шаблоны писем (autoescape=True)
+email-validator>=2.1.0            # pydantic EmailStr (models/schemas.py)
+
+# ===== Тестовые инструменты (из requirements-dev.txt) =====
+pytest>=8.0.0
+pytest-asyncio>=1.0.0  # @pytest.mark.asyncio в тестах (strict-режим); без него CI: 13 async-тестов падают
