@@ -199,9 +199,14 @@ async def mark_exported(db: AsyncSession, product_ids: list[int], platform: str)
     try:
         now = datetime.now(UTC).replace(tzinfo=None)
         res = await db.execute(
-            update(Product)
-            .where(Product.id.in_(product_ids))
-            .values(last_export_at=now, last_export_platform=platform)
+            update(Product).where(Product.id.in_(product_ids))
+            # Найдено E2E-тестом (tests/e2e/test_import_export_flow.py):
+            # без явного updated_at тот же UPDATE поджигает onupdate=utcnow
+            # колонки updated_at — на микросекунды ПОЗЖЕ вычисленного здесь `now`.
+            # В итоге updated_at > last_export_at навсегда, и инкрементальный
+            # экспорт «только изменённые» НИКОГДА не пустел после первой выгрузки.
+            # Явное значение подавляет onupdate — временные метки совпадают.
+            .values(last_export_at=now, last_export_platform=platform, updated_at=now)
         )
         await db.commit()
         logger.info(f"📤 mark_exported: {res.rowcount} товаров помечены выгруженными на {platform}")

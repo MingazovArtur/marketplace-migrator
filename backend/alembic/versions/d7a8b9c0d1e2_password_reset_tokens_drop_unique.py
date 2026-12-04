@@ -17,9 +17,9 @@ Create Date: 2026-12-02
 
 import logging
 
-import sqlalchemy as sa
-from alembic import op
 from sqlalchemy import text
+
+from alembic import op
 
 logger = logging.getLogger(__name__)
 

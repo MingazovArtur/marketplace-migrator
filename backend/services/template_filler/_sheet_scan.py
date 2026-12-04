@@ -40,6 +40,11 @@ def _find_header_row(ws) -> int | None:
     - Ozon / WB / Магнит / Холодильник: «Артикул», «Ваш SKU *», «Артикул продавца»
     - Мегамаркет: «Код товара продавца», «Основной штрихкод (GTIN)»
     - AliExpress: «Модель (seller SPU ID)*», «Артикул/Штрихкод (seller SKU ID)*»
+
+    Найдено E2E-тестом (tests/e2e/test_specs_templates_flow.py): обращение
+    ws[row] за пределами max_row в read-only книге бросает IndexError — файл
+    без строки заголовков ронял upload эталона в 500. Теперь выход за
+    пределы листа — просто «заголовков нет» (None → 400 с понятным сообщением).
     """
     header_markers = {
         "артикул",
@@ -59,8 +64,13 @@ def _find_header_row(ws) -> int | None:
         "наименованиетовара",
         "названиетовара",
     }
-    for row in range(1, 12):
-        for cell in ws[row]:
+    max_row = getattr(ws, "max_row", None) or 1
+    for row in range(1, min(max_row, 11) + 1):
+        try:
+            cells = ws[row]
+        except IndexError:
+            break
+        for cell in cells:
             if cell.value:
                 norm_val = _norm(str(cell.value).rstrip("*"))
                 if norm_val in header_markers:

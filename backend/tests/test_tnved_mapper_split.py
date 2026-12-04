@@ -43,27 +43,30 @@ def test_public_api_preserved():
 
 
 def test_key_order_and_cross_values():
-    """Склейка {**A, **B} == монолит: порядок ключей A + новые из B;
-    для сквозных дублей значение из B, позиция — из A."""
+    """Склейка {**A, **B} == монолит: порядок ключей A + новые из B.
+
+    До коммита 9f3ea83 в B было 11 ключей, дублирующих A (маппинг тот же —
+    победа последнего литерала). Коммит убрал дубли, и части стали
+    ДИЗЪЮНКТНЫМИ: сквозных пересечений больше быть не должно — ровно это
+    здесь и проверяется (тест забывали обновить вместе с чисткой, из-за
+    чего CI краснел на main).
+    """
     a = _database_a.TNVED_DATABASE_A
     b = _database_b.TNVED_DATABASE_B
 
-    # 569 уникальных ключей монолита (580 литералов, 11 продублированных)
+    # 569 уникальных ключей монолита (301 в A + 268 в B, без пересечений)
     assert len(TNVED_DATABASE) == 569
 
     expected_keys = list(a) + [k for k in b if k not in a]
     assert list(TNVED_DATABASE) == expected_keys
 
+    # части дизъюнктны: чистка 9f3ea83 убрала сквозные дубли — их возврат
+    # (copy-paste между файлами) сразу заметит этот assert
     cross = [k for k in b if k in a]
-    assert cross, "сквозные дубли частей обязаны существовать (11 ключей)"
-    for k in cross:
-        # значение — из B (последний литерал монолита побеждал)
-        assert TNVED_DATABASE[k] == b[k]
-    # а позиция — из A (первое вхождение): дубли не «уезжают» в конец
-    for k in cross:
-        assert list(TNVED_DATABASE).index(k) == list(a).index(k)
-    # количество сходится: уникальные A + уникальные B − сквозные дубли
-    assert len(TNVED_DATABASE) == len(a) + len(b) - len(cross)
+    assert cross == [], f"сквозные дубли ключей вернулись: {cross[:5]}..."
+
+    # количество сходится: уникальные A + уникальные B
+    assert len(TNVED_DATABASE) == len(a) + len(b)
 
 
 def test_suggest_tnved_semantics():

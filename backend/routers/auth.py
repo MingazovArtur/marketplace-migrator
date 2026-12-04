@@ -369,7 +369,16 @@ async def update_notifications(
     if payload.notify_batch_done is None:
         raise HTTPException(status_code=400, detail="Не указаны настройки для обновления")
 
-    current_user.notify_batch_done = bool(payload.notify_batch_done)
+    # Найдено E2E-тестом (tests/e2e/test_users_flow.py): current_user загружен
+    # АСИНХРОННОЙ сессией (get_current_user → get_async_db), а здесь коммитит
+    # СИНХРОННАЯ — commit молча ничего не делал, а refresh инстанса из чужой
+    # сессии падал InvalidRequestError → endpoint всегда отвечал 500.
+    # Фикс: перечитываем строку в ТЕКУЩУЮ сессию и обновляем её.
+    user = db.query(User).filter(User.id == current_user.id).first()
+    if user is None:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+
+    user.notify_batch_done = bool(payload.notify_batch_done)
     db.commit()
-    db.refresh(current_user)
-    return {"success": True, "notify_batch_done": bool(current_user.notify_batch_done)}
+    db.refresh(user)
+    return {"success": True, "notify_batch_done": bool(user.notify_batch_done)}

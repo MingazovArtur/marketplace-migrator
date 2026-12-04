@@ -38,8 +38,16 @@ jobs:
       - name: Ruff
         run: ruff check .
 
-      - name: Pytest
-        run: python -m pytest
+      # Юнит-тесты (tests/, чистые функции и стабы) и E2E (tests/e2e, полное
+      # приложение на файле SQLite через TestClient) идут отдельными шагами
+      # для ясной атрибуции падений. Локально можно и одной командой
+      # (make test / python -m pytest) — e2e-каталог собирается первым и
+      # до импорта приложения переключает DATABASE_URL на SQLite (Round 39).
+      - name: Pytest — юнит
+        run: python -m pytest tests --ignore=tests/e2e
+
+      - name: Pytest — E2E (SQLite, полное приложение)
+        run: python -m pytest tests/e2e
 
   migrations:
     name: Миграции — alembic upgrade head
