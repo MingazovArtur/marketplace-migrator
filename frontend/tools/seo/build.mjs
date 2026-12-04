@@ -1,27 +1,41 @@
 #!/usr/bin/env node
-/* Генератор статического маркетинг-корня (Round 38, коммит 1 «SEO-инфра»).
+/* Генератор статического маркетинг-корня (Round 38, коммит 1 «SEO-инфра»;
+ * ревью Коммита 2 (I3/3.4) — артефактная модель redirect-скрипта).
  *
- * Выход dist-seo/: index.html, 404.html, robots.txt, sitemap.xml, favicon.svg.
- * Домен — env SITE_URL (дефолт https://migplace.ru); lastmod — дата сборки.
+ * Выход dist-seo/: index.html, 404.html, robots.txt, sitemap.xml, favicon.svg,
+ * legacy-redirect.js. Домен — env SITE_URL (дефолт https://migplace.ru);
+ * lastmod — дата сборки.
+ *
+ * Единственный источник карты legacy-редиректов — redirect-map.json.
+ * Скрипт больше НЕ инлайнится в index.html (раньше копия жила в двух
+ * местах и сверялась sha256 в CSP): build.mjs ГЕНЕРИРУЕТ артефакт
+ * frontend/public/legacy-redirect.js, index.html и страницы dist-seo
+ * подключают его тегом <script src="/legacy-redirect.js"> (разрешён CSP
+ * через script-src 'self', без хэшей). Сборка идёт ДО vite build
+ * (package.json: «node tools/seo/build.mjs && vite build»), чтобы vite
+ * скопировал свежий артефакт из public/ в dist/.
  *
  * Гейты (падают сборкой, дублируются в CI):
  *   1. pages.json: title ≤ 60, description ≤ 160, обязательные поля,
  *      уникальные slug, ровно одна главная (slug "");
- *   2. frontend/index.html содержит байт-в-байт canonical-скрипт
- *      redirect-map.json (legacy-редирект хэш-ссылок);
- *   3. deploy/nginx/conf.d/security-headers.inc содержит sha256(canonical)
- *      в CSP script-src (инлайн-скрипт разрешён точечно, не unsafe-inline).
- *      Файл лежит вне docker-контекста frontend — внутри образа проверка
- *      пропускается с пометкой, полный гейт живёт в CI.
+ *   2. frontend/index.html подключает /legacy-redirect.js внешним тегом
+ *      и не содержит инлайн-копии redirect-скрипта (location.replace);
+ *   3. deploy/nginx/conf.d/security-headers.inc: script-src 'self' без
+ *      sha256-хэшей (инлайн-скриптов больше нет; хэш был бы мёртвой
+ *      конфигурацией). Файл лежит вне docker-контекста frontend — внутри
+ *      образа проверка пропускается с пометкой, полный гейт живёт в CI.
+ *   4. Дрифт-гейт — в CI: после перегенерации git diff --exit-code по
+ *      public/legacy-redirect.js (правка карты без перегенерации = падение);
+ *      локально то же проверяет vitest-тест redirect-map.drift.test.mjs.
  *
  * Sitemap строится из всех записей с robots без noindex (коммит 5 добавит
  * страницы — генератор уже читает массив).
  */
-import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { renderRedirectArtifact } from './redirect-script.mjs';
 import { renderPage } from './layout.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)); // frontend/tools/seo
@@ -35,29 +49,17 @@ const fail = (msg) => {
   process.exit(1);
 };
 
-/* ---------- canonical legacy-redirect-скрипт (redirect-map.json) ---------- */
-
-const sq = (v) => `'${v}'`; // значения карты управляемые — кавычек внутри нет
-
-function renderRedirectScript(m) {
-  return [
-    '(function () {',
-    '  var h = location.hash;',
-    "  if (h.indexOf('#/') !== 0) return;",
-    "  var rest = h.slice(2), q = rest.indexOf('?');",
-    '  var path = q < 0 ? rest : rest.slice(0, q);',
-    "  var query = q < 0 ? '' : rest.slice(q);",
-    `  var pub = [${m.public.map(sq).join(',')}];`,
-    `  var base = pub.indexOf(path) >= 0 ? ${sq(m.public_base)} : ${sq(m.app_base)};`,
-    '  location.replace(base + path + query);',
-    '})();',
-  ].join('\n');
-}
+/* ---------- canonical legacy-redirect (redirect-map.json — единственный источник) ---------- */
 
 const redirectMap = JSON.parse(readFileSync(join(HERE, 'redirect-map.json'), 'utf8'));
-const REDIRECT_SCRIPT = renderRedirectScript(redirectMap);
-const REDIRECT_HTML = `<script>${REDIRECT_SCRIPT}</script>`;
-const REDIRECT_SHA256 = `'sha256-${createHash('sha256').update(REDIRECT_SCRIPT, 'utf8').digest('base64')}'`;
+const REDIRECT_ARTIFACT = renderRedirectArtifact(redirectMap);
+const REDIRECT_TAG = '<script src="/legacy-redirect.js"></script>';
+const REDIRECT_FILE = join(FRONTEND, 'public', 'legacy-redirect.js');
+
+// Артефакт перегенерируется при каждой сборке — «закоммиченная копия» и
+// «сгенерированная» не могут разъехаться молча: CI-шаг с git diff ловит
+// дрифт, локально — vitest-тест redirect-map.drift.test.mjs.
+writeFileSync(REDIRECT_FILE, REDIRECT_ARTIFACT);
 
 /* ---------- Гейт 1: pages.json ---------- */
 
@@ -83,30 +85,31 @@ for (const p of pages) {
 }
 if (homeCount !== 1) fail(`pages.json: главная запись (slug "") должна быть одна, найдено ${homeCount}`);
 
-/* ---------- Гейт 2: index.html ↔ redirect-map.json ---------- */
+/* ---------- Гейт 2: index.html подключает артефакт, инлайн-копии нет ---------- */
 
 const indexHtml = readFileSync(join(FRONTEND, 'index.html'), 'utf8');
-if (!indexHtml.includes(REDIRECT_SCRIPT)) {
+if (!indexHtml.includes(REDIRECT_TAG) || indexHtml.includes('location.replace')) {
   fail(
-    'redirect-скрипт в frontend/index.html не совпадает с redirect-map.json ' +
-      '(байт-в-байт). Скопируйте canonical из карты и синхронизируйте ' +
-      'sha256 в deploy/nginx/conf.d/security-headers.inc.',
+    'frontend/index.html должен подключать redirect-скрипт внешним тегом ' +
+      `<script src="/legacy-redirect.js"></script> (артефакт генерации build.mjs) ` +
+      'и не содержать инлайн-копию (location.replace) — ревью Коммита 2, I3.',
   );
 }
 
-/* ---------- Гейт 3: CSP-хэш в security-headers.inc ---------- */
+/* ---------- Гейт 3: CSP без sha256 (скрипт внешний, разрешён через 'self') ---------- */
 
 const incPath = join(FRONTEND, '..', 'deploy', 'nginx', 'conf.d', 'security-headers.inc');
 if (existsSync(incPath)) {
   const inc = readFileSync(incPath, 'utf8');
-  if (!inc.includes(REDIRECT_SHA256)) {
+  if (!inc.includes("script-src 'self'") || inc.includes("'sha256-")) {
     fail(
-      `CSP не содержит хэш текущего redirect-скрипта. Обновите script-src в ` +
-        `deploy/nginx/conf.d/security-headers.inc: ${REDIRECT_SHA256}`,
+      `CSP в deploy/nginx/conf.d/security-headers.inc должна содержать script-src 'self' ` +
+        `без sha256-хэшей: redirect-скрипт теперь внешний (/legacy-redirect.js, артефакт ` +
+        `генерации), инлайн-хэш был бы мёртвой конфигурацией.`,
     );
   }
 } else {
-  console.log('  security-headers.inc вне build-контекста (docker) — сверка CSP-хэша пропущена, полный гейт в CI');
+  console.log('  security-headers.inc вне build-контекста (docker) — сверка CSP пропущена, полный гейт в CI');
 }
 
 /* ---------- Генерация dist-seo/ ---------- */
@@ -115,7 +118,7 @@ rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
 const written = [];
-const ctx = { siteUrl: SITE_URL, buildDate: BUILD_DATE, redirectScriptHtml: REDIRECT_HTML };
+const ctx = { siteUrl: SITE_URL, buildDate: BUILD_DATE };
 
 for (const p of pages) {
   const file = p.slug === '' ? 'index.html' : `${p.slug}.html`;
@@ -156,5 +159,13 @@ written.push('sitemap.xml');
 cpSync(join(FRONTEND, 'public', 'favicon.svg'), join(OUT, 'favicon.svg'));
 written.push('favicon.svg');
 
+// Артефакт redirect-скрипта — и в корне dist-seo: страницы ссылаются на
+// /legacy-redirect.js, nginx отдаёт его regex-location'ом для .js из корня
+// раздачи (SPA из /app/ ссылается на тот же абсолютный путь).
+cpSync(REDIRECT_FILE, join(OUT, 'legacy-redirect.js'));
+written.push('legacy-redirect.js');
+
 console.log(`SEO build: ${SITE_URL} → dist-seo/ (${written.join(', ')})`);
-console.log(`  индексируемых страниц: ${indexable.length} из ${pages.length}; redirect sha256: ${REDIRECT_SHA256}`);
+console.log(
+  `  индексируемых страниц: ${indexable.length} из ${pages.length}; артефакт legacy-redirect.js перегенерирован`,
+);

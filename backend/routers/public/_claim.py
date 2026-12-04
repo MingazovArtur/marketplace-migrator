@@ -1,10 +1,21 @@
 """Claim — перенос товаров превью в аккаунт: POST /api/public/preview/{token}/claim.
 
-Авторизация обязательна (get_current_user). Идемпотентность — по флагу
-claimed в сессии: повторный вызов возвращает ПРЕЖНИЙ результат, не пишет
-товары второй раз. Персист — тот же, что у файлового импорта
-(routers/import_router/_support.py → repo.bulk_import, upsert по
-external_id/sku в рамках пользователя).
+Авторизация обязательна (get_current_user). Персист — тот же, что у
+файлового импорта (routers/import_router/_support.py → repo.bulk_import,
+upsert по external_id/sku в рамках пользователя).
+
+Идемпотентность и атомарность (ревью Коммита 2, M1/3.1): право на claim
+захватывается Lua compare-and-set по pubprev:{token} (services/
+public_preview.claim_cas). Один параллельный запрос побеждает и переносит
+товары; второй ждёт claim_result в payload и возвращает ТОТ ЖЕ ответ
+(байт-в-байт). Результат хранится в сессии, записи с KEEPTTL — TTL
+сессии claim-ом не продлевается. Событие public_claim_ok пишется ровно
+один раз — повторы/проигравшие пишут public_claim_repeat (метрика воронки
+не раздувается).
+
+Лимит 10/мин считается ПО ПОЛЬЗОВАТЕЛЮ (ревью M2/3.2, счётчик
+pubprev:rl:claim:{user_id} в Redis): офис за одним NAT не съедает квоту
+соседа. slowapi-декоратор ниже — внешний грубый рубеж против молотилки.
 """
 
 import asyncio
@@ -17,17 +28,20 @@ from core.rate_limit import limiter
 from database.models import User
 from services import funnel
 from services.public_preview import (
+    check_claim_rate_limit,
+    claim_cas,
     claim_products,
     ensure_enabled,
-    load_session_or_410,
-    update_session,
+    release_claim,
+    save_claim_result,
+    wait_claim_result,
 )
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@limiter.limit("10/minute")
+@limiter.limit("60/minute")
 @router.post("/preview/{token}/claim")
 async def claim_preview(
     request: Request,
@@ -43,22 +57,34 @@ async def claim_preview(
     ensure_enabled()
     response.headers["Cache-Control"] = "no-store"
 
-    session = load_session_or_410(token)  # 410 SESSION_EXPIRED
+    # M2: точный ТЗ-лимит — на пользователя (429 RATE_LIMITED + Retry-After)
+    check_claim_rate_limit(current_user.id)
 
-    # Идемпотентность по флагу: claim уже сделан — прежний результат без записи
-    if session.get("claimed"):
+    # M1: атомарный захват права (410 SESSION_EXPIRED, если сессии нет)
+    won, session = claim_cas(token, current_user.id)
+
+    if not won:
+        # Claim уже сделан (повтор или параллельный победитель ещё пишет):
+        # ждём/возвращаем сохранённый claim_result — тот же ответ байт-в-байт
+        result = await asyncio.to_thread(wait_claim_result, token)
         funnel.emit(
-            "public_claim_ok",
+            "public_claim_repeat",
             token=token,
             user=current_user,
             request=request,
-            props={"idempotent": True},
+            props={
+                "idempotent": True,
+                "created": result.get("products_created"),
+                "updated": result.get("products_updated"),
+            },
         )
-        return session["claim_result"]
+        return result
 
     try:
         result = await asyncio.to_thread(claim_products, session, current_user.id)
     except Exception as e:
+        # Откатываем claimed — следующий запрос сможет повторить перенос
+        release_claim(token)
         funnel.emit(
             "public_claim_fail",
             token=token,
@@ -68,13 +94,7 @@ async def claim_preview(
         )
         raise
 
-    session = {
-        **session,
-        "claimed": True,
-        "claim_user_id": current_user.id,
-        "claim_result": result,
-    }
-    update_session(token, session)
+    save_claim_result(token, result)  # KEEPTTL: TTL сессии не трогаем
 
     funnel.emit(
         "public_claim_ok",

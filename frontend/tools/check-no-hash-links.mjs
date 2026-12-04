@@ -4,8 +4,10 @@
  * на BrowserRouter. Гэйт ловит и рабочие ссылки, и комментарии-пояснения
  * (которых, по договорённости, в src быть не должно).
  *
- * НЕ сканирует: index.html (там легально живёт legacy-redirect-скрипт),
- * tools/ (генератор — его территория) и node_modules/dist.
+ * НЕ сканирует: index.html и public/legacy-redirect.js (там легально
+ * живёт сгенерированный redirect-скрипт — артефакт из redirect-map.json,
+ * ревью Коммита 2, I3), tools/ (генератор — его территория) и
+ * node_modules/dist.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative } from 'node:path';

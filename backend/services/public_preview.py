@@ -28,6 +28,7 @@ import json
 import logging
 import re
 import secrets
+import time
 from typing import Any
 
 import redis
@@ -180,6 +181,35 @@ def _ttl_of(key: str, *, fallback: int) -> int:
         return fallback
 
 
+# ==================== Rate limit claim (ТЗ: 10/min на ПОЛЬЗОВАТЕЛЯ, ревью M2) ====================
+
+# Ревью Коммита 2 (M2): «10/мин» на claim должно считаться ПО ПОЛЬЗОВАТЕЛЮ,
+# а не по IP — офис за одним NAT не должен съедать квоту соседа. Точный
+# ТЗ-лимит считаем своим счётчиком (как у загрузок): нужны код RATE_LIMITED
+# в конверте, заголовок Retry-After и предсказуемые e2e-тесты (slowapi
+# в e2e отключён флагом Limiter.enabled). slowapi-декоратор на роуте
+# остаётся внешним грубым рубежом (60/min) против молотилки.
+CLAIM_RATE_PER_MINUTE = 10
+
+
+def check_claim_rate_limit(user_id: int) -> None:
+    """Лимит claim на пользователя: CLAIM_RATE_PER_MINUTE в минуту.
+
+    Считается КАЖДАЯ попытка (успешная, идемпотентная, упавшая) —
+    повторные клики по кнопке не должны обходить лимит.
+    """
+    key = f"pubprev:rl:claim:{user_id}"
+    count = _redis_call(_atomic_incr_with_ttl, key, 60)
+    if int(count) > CLAIM_RATE_PER_MINUTE:
+        retry = _ttl_of(key, fallback=60)
+        raise _public_error(
+            "RATE_LIMITED",
+            429,
+            f"Лимит переноса: не более {CLAIM_RATE_PER_MINUTE} в минуту с одного аккаунта",
+            headers={"Retry-After": str(retry)},
+        )
+
+
 # ==================== Хранилище сессий (Redis) ====================
 
 
@@ -225,8 +255,153 @@ def load_session(token: str) -> dict | None:
 
 def update_session(token: str, data: dict) -> None:
     """Перезапись сессии (target/columns/claim). TTL обновляется целиком —
-    окно жизни сессии продлевается активностью, это соответствует ТЗ (24 ч)."""
+    окно жизни сессии продлевается активностью, это соответствует ТЗ (24 ч).
+
+    Для claim-флага/результата это НЕ подходит (ревью M1): помечать claimed
+    нужно атомарно (CAS) и БЕЗ продления TTL — см. блок «Атомарный claim»
+    ниже.
+    """
     store_session(token, data)
+
+
+# ==================== Атомарный claim (ревью M1: Lua compare-and-set) ====================
+
+# Ревью Коммита 2 (M1): «get → проверка claimed → set» в роуте не атомарно —
+# два параллельных claim оба видят claimed=False, оба пишут товары (дубль
+# событий воронки и двойной счёт в метриках; данные спасает upsert).
+# Теперь право на claim захватывается одним Lua-скриптом:
+#   - claimed уже стоит → вернём текущий payload (флаг 0);
+#   - нет → пометим claimed + claim_user_id и запишем с KEEPTTL
+#     (TTL сессии НЕ продлевается — claim не должен продлевать жизнь
+#     сессии), вернём помеченный payload (флаг 1).
+# Пока победитель переносит товары, проигравший ПОЛЛит payload и ждёт
+# появления claim_result (wait_claim_result) — ответ байт-в-байт тот же.
+_CLAIM_CAS = """
+local payload = redis.call('GET', KEYS[1])
+if not payload then
+    return {0, ''}
+end
+local data = cjson.decode(payload)
+if data['claimed'] then
+    return {0, payload}
+end
+data['claimed'] = true
+data['claim_user_id'] = tonumber(ARGV[1])
+local encoded = cjson.encode(data)
+redis.call('SET', KEYS[1], encoded, 'KEEPTTL')
+return {1, encoded}
+"""
+
+# Сколько проигравший ждёт claim_result параллельного победителя.
+# Персист ≤50 товаров — секунды; 10 с хватает с запасом, дальше честный 409.
+_CLAIM_WAIT_TIMEOUT = 10.0
+_CLAIM_POLL_INTERVAL = 0.05
+
+
+def claim_cas(token: str, user_id: int) -> tuple[bool, dict]:
+    """Атомарный захват права на claim (compare-and-set по pubprev:{token}).
+
+    Возвращает (won, session):
+      won=True  — право получено, сессия в ответе УЖЕ помечена claimed
+                  (claim_user_id записан, TTL не тронут — KEEPTTL);
+      won=False — claim уже сделан (повтор или параллельный запрос),
+                  session — текущий payload (возможно, с claim_result).
+    Сессия истекла/нет ключа → SESSION_EXPIRED 410.
+    Redis недоступен → PUBLIC_STORE_UNAVAILABLE 503 (_redis_call).
+    """
+
+    def _run() -> tuple[bool, dict | None]:
+        script = redis_client.register_script(_CLAIM_CAS)
+        won, raw = script([_session_key(token)], [user_id])
+        return int(won) == 1, (json.loads(raw) if raw else None)
+
+    won, session = _redis_call(_run)
+    if session is None:
+        raise _public_error(
+            "SESSION_EXPIRED",
+            410,
+            "Сессия превью истекла или не существует — загрузите файл заново",
+        )
+    return bool(won), session
+
+
+def _store_session_keep_ttl(token: str, data: dict) -> None:
+    """Запись сессии с сохранением текущего TTL (SET … KEEPTTL).
+
+    В отличие от update_session, окно жизни сессии не продлевается:
+    claim-пометки не должны продлевать сессию (ревью M1).
+    """
+    _redis_call(
+        redis_client.set,
+        _session_key(token),
+        json.dumps(data, ensure_ascii=False),
+        keepttl=True,
+    )
+
+
+def save_claim_result(token: str, result: dict) -> None:
+    """Дозаписать claim_result победителя в payload (KEEPTTL).
+
+    Повторные и параллельные вызовы возвращают именно это значение —
+    ответ байт-в-байт тот же (ревью 3.1). Если сессия истекла, пока
+    шёл персист, — молча выходим: результат уже некому возвращать.
+    """
+    session = load_session(token)
+    if session is None:
+        return
+    session["claim_result"] = result
+    _store_session_keep_ttl(token, session)
+
+
+def release_claim(token: str) -> None:
+    """Снять флаг claimed после неудачного персиста — claim можно повторить.
+
+    Вызывается из except-ветки роута: без отката сессия осталась бы
+    «занятой» навсегда (claimed без claim_result — каждый повтор ждал бы
+    таймаута и получал 409 до самого истечения TTL).
+    """
+    session = load_session(token)
+    if session is None or not session.get("claimed"):
+        return
+    session.pop("claimed", None)
+    session.pop("claim_user_id", None)
+    _store_session_keep_ttl(token, session)
+
+
+def wait_claim_result(token: str) -> dict:
+    """Дождаться claim_result от параллельного победителя (BLOCKING — в thread).
+
+    Сценарий: два claim одновременно; проигравший по CAS ждёт, пока
+    победитель допишет claim_result в payload. Возвращает сохранённый
+    результат (тот же ответ, что и у победителя).
+    Ошибки:
+      - SESSION_EXPIRED 410 — сессия истекла, пока ждали;
+      - CLAIM_FAILED 409 — победитель откатил свой claim (ошибка персиста)
+        или не уложился в _CLAIM_WAIT_TIMEOUT — повтор позже.
+    """
+    deadline = time.monotonic() + _CLAIM_WAIT_TIMEOUT
+    while True:
+        session = load_session(token)
+        if session is None:
+            raise _public_error(
+                "SESSION_EXPIRED",
+                410,
+                "Сессия превью истекла или не существует — загрузите файл заново",
+            )
+        result = session.get("claim_result")
+        if result is not None:
+            return result
+        if not session.get("claimed"):
+            # Победитель откатил claim (release_claim) — ждать нечего
+            break
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(_CLAIM_POLL_INTERVAL)
+    raise _public_error(
+        "CLAIM_FAILED",
+        409,
+        "Перенос выполняется другим запросом или не удался — попробуйте ещё раз",
+    )
 
 
 def load_session_or_410(token: str) -> dict:

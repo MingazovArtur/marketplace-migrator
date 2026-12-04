@@ -2,16 +2,19 @@
 
 Проверяются: лимиты загрузок (5/день + антибурст), форматы файлов
 (.exe/текст-как-xlsx/6 МБ/51 строка), magic-bytes, сессии (410), claim
-(401/идемпотентность), CSV cp1251, unknown-шаблон с маппингом колонок,
-отсутствие Set-Cookie, баны на публичных роутах, недоступность Redis
-(503 только на публичном контуре), beacon-события (whitelist/размер),
-правила цен PRICE_RULES для WB-цели, запрещённые фото-хостинги.
+(401/идемпотентность/атомарность — ревью M1: параллельные потоки),
+per-user лимит claim (ревью M2), CSV cp1251, unknown-шаблон с маппингом
+колонок, отсутствие Set-Cookie, баны на публичных роутах, недоступность
+Redis (503 только на публичном контуре), beacon-события (whitelist/
+размер), правила цен PRICE_RULES для WB-цели, запрещённые фото-хостинги.
 
 Redis подменяется фейком с TTL-семантикой (сессии и счётчики контура
 живут в pubprev:*). БД — общий SQLite-файл e2e-conftest.
 """
 
 import io
+import json
+import threading
 import time
 from pathlib import Path
 
@@ -33,13 +36,16 @@ SAMPLES = Path(__file__).resolve().parent.parent.parent / "static" / "samples"
 
 
 class FakeRedis:
-    """Минимальный redis-клиент: setex/get/exists/ttl/register_script.
+    """Минимальный redis-клиент: setex/set(keepttl)/get/exists/ttl/
+    register_script (счётчики INCR+EXPIRE и claim-CAS — ревью M1).
 
     TTL настоящий (time.time()) — проверяются и истечение сессий (410),
-    и суточные счётчики загрузок.
+    и суточные счётчики загрузок. Все операции под lock: тест
+    параллельного claim гоняет два потока через один фейк.
     """
 
     def __init__(self):
+        self._lock = threading.Lock()
         self._store: dict[str, tuple[float | None, str]] = {}
 
     def _entry(self, key):
@@ -53,48 +59,82 @@ class FakeRedis:
         return entry
 
     def setex(self, key, ttl, value):
-        self._store[key] = (time.time() + ttl, value)
+        with self._lock:
+            self._store[key] = (time.time() + ttl, value)
 
-    def set(self, key, value, ex=None):
-        self._store[key] = ((time.time() + ex) if ex else None, value)
+    def set(self, key, value, ex=None, keepttl=False):
+        with self._lock:
+            entry = self._entry(key)
+            # KEEPTTL: исходное время жизни сохраняется (claim-записи не
+            # продлевают сессию — инвариант ревью M1)
+            exp = entry[0] if keepttl and entry is not None else (time.time() + ex if ex else None)
+            self._store[key] = (exp, value)
 
     def get(self, key):
-        entry = self._entry(key)
-        return entry[1] if entry is not None else None
+        with self._lock:
+            entry = self._entry(key)
+            return entry[1] if entry is not None else None
 
     def exists(self, *keys):
-        return sum(1 for k in keys if self._entry(k) is not None)
+        with self._lock:
+            return sum(1 for k in keys if self._entry(k) is not None)
 
     def ttl(self, key):
-        entry = self._entry(key)
-        if entry is None:
-            return -2
-        exp, _ = entry
-        return int(exp - time.time()) if exp is not None else -1
+        with self._lock:
+            entry = self._entry(key)
+            if entry is None:
+                return -2
+            exp, _ = entry
+            return int(exp - time.time()) if exp is not None else -1
 
     def delete(self, *keys):
-        for k in keys:
-            self._store.pop(k, None)
+        with self._lock:
+            for k in keys:
+                self._store.pop(k, None)
 
-    def register_script(self, _src):
-        # _atomic_incr_with_ttl: INCR + EXPIRE при первом инкременте
-        def _script(keys, args, _client=None):
+    def register_script(self, src):
+        # Два Lua-скрипта контура: «cjson» в исходнике — это claim-CAS
+        # (compare-and-set по pubprev:{token}), иначе — INCR+EXPIRE.
+        if "cjson" in src:
+
+            def _cas(keys, args, _client=None):
+                key, user_id = keys[0], int(args[0])
+                with self._lock:
+                    entry = self._entry(key)
+                    if entry is None:
+                        return [0, ""]
+                    payload = json.loads(entry[1])
+                    if payload.get("claimed"):
+                        return [0, entry[1]]
+                    payload["claimed"] = True
+                    payload["claim_user_id"] = user_id
+                    encoded = json.dumps(payload, ensure_ascii=False)
+                    self._store[key] = (entry[0], encoded)  # KEEPTTL
+                    return [1, encoded]
+
+            return _cas
+
+        def _incr(keys, args, _client=None):
+            # _atomic_incr_with_ttl: INCR + EXPIRE при первом инкременте
             key, ttl = keys[0], int(args[0])
-            entry = self._entry(key)
-            current = int(entry[1]) if entry is not None else 0
-            exp = entry[0] if entry is not None and entry[0] is not None else (time.time() + ttl)
-            self._store[key] = (exp, str(current + 1))
-            return current + 1
+            with self._lock:
+                entry = self._entry(key)
+                current = int(entry[1]) if entry is not None else 0
+                exp = entry[0] if entry is not None and entry[0] is not None else (time.time() + ttl)
+                self._store[key] = (exp, str(current + 1))
+                return current + 1
 
-        return _script
+        return _incr
 
     # --- helpers для тестов ---
     def seed(self, key, value, ttl):
-        self._store[key] = (time.time() + ttl, str(value))
+        with self._lock:
+            self._store[key] = (time.time() + ttl, str(value))
 
     def expire_now(self, key):
-        if key in self._store:
-            self._store[key] = (time.time() - 1, self._store[key][1])
+        with self._lock:
+            if key in self._store:
+                self._store[key] = (time.time() - 1, self._store[key][1])
 
 
 class DeadRedis:
@@ -393,6 +433,107 @@ def test_claim_is_idempotent_and_persists_products(client, fake_redis, user_head
         assert len(products) == 8  # не 16 — идемпотентность честная
         assert all("public_demo" in p.source for p in products)
     assert auth  # noqa: B018 — заголовок использован выше
+
+
+def test_parallel_claim_is_atomic_single_persist_and_single_event(
+    client, fake_redis, user_headers, monkeypatch
+):
+    """Ревью M1/3.1: два ПАРАЛЛЕЛЬНЫХ claim одной сессии.
+
+    Раньше «get → проверка claimed → set» не было атомарным: оба запроса
+    видели claimed=False и оба писали товары. Теперь: один побеждает
+    (Lua CAS) и переносит, второй ждёт claim_result и получает ТОТ ЖЕ
+    ответ; public_claim_ok — ровно один (второй пишет public_claim_repeat).
+    """
+    import routers.public._claim as claim_router
+
+    token = _upload_sample(client, "ozon").json()["token"]
+
+    # Замедляем персист: гарантированное окно, в котором второй запрос
+    # успевает проиграть CAS и уйти в ожидание claim_result
+    real_claim = claim_router.claim_products
+
+    def slow_claim(session, user_id):
+        time.sleep(0.3)
+        return real_claim(session, user_id)
+
+    monkeypatch.setattr(claim_router, "claim_products", slow_claim)
+
+    barrier = threading.Barrier(2)
+    results: dict[str, tuple[int, dict]] = {}
+
+    def _claim(tag: str):
+        # Отдельный TestClient на поток: у каждого запроса свой портал,
+        # общий client между потоками не гоняем
+        c = TestClient(main_module.app)
+        barrier.wait()
+        r = c.post(f"/api/public/preview/{token}/claim", headers=user_headers)
+        results[tag] = (r.status_code, r.json())
+
+    threads = [threading.Thread(target=_claim, args=(t,)) for t in ("a", "b")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert {s for s, _ in results.values()} == {200}, results
+    assert results["a"][1] == results["b"][1]  # байт-в-байт тот же ответ
+    assert results["a"][1]["products_created"] == 8
+
+    user_id = int(
+        client.get("/api/products", headers=user_headers).json()["products"][0]["user_id"]
+    )
+    with SessionLocal() as db:
+        from database.models import Product, ProductEvent
+
+        # Товары записаны ОДИН раз (upsert спасал данные, но не метрики)
+        products = db.query(Product).filter(Product.user_id == user_id).all()
+        assert len(products) == 8
+
+        ok = (
+            db.query(ProductEvent)
+            .filter(
+                ProductEvent.event == "public_claim_ok",
+                ProductEvent.session_token == token,
+            )
+            .count()
+        )
+        repeat = (
+            db.query(ProductEvent)
+            .filter(
+                ProductEvent.event == "public_claim_repeat",
+                ProductEvent.session_token == token,
+            )
+            .count()
+        )
+        assert ok == 1, "public_claim_ok должен быть ровно один"
+        assert repeat == 1, "проигравший пишет public_claim_repeat"
+
+
+def test_claim_rate_limit_is_per_user_not_per_ip(client, fake_redis, user_headers):
+    """Ревью M2/3.2: 11-й claim за минуту одним пользователем → 429;
+
+    соседний пользователь с ТОГО ЖЕ IP (testclient) квоту не делит —
+    лимит ТЗ считался по пользователю, а не по IP (офис за NAT).
+    """
+    token = _upload_sample(client, "ozon").json()["token"]
+
+    for _ in range(10):
+        r = client.post(f"/api/public/preview/{token}/claim", headers=user_headers)
+        assert r.status_code == 200
+
+    eleventh = client.post(f"/api/public/preview/{token}/claim", headers=user_headers)
+    assert eleventh.status_code == 429
+    assert _err_code(eleventh) == "RATE_LIMITED"
+    assert int(eleventh.headers["retry-after"]) > 0
+
+    # Другой аккаунт с того же IP: первая попытка, своя квота — не задет
+    assert register_user(client, "claim-neighbour").status_code == 201
+    neighbour = login_headers(client, "claim-neighbour")
+    r = client.post(f"/api/public/preview/{token}/claim", headers=neighbour)
+    assert r.status_code == 200
+    # Повтор забирает сохранённый claim_result — тот же ответ
+    assert r.json()["products_created"] == 8
 
 
 def test_expired_token_is_410(client, fake_redis, user_headers):

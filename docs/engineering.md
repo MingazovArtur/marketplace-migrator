@@ -446,8 +446,11 @@ exit 0) и сверкой checksums с официальными колёсами
   с basename `/app` (прод; в dev — `/`) вместо HashRouter: корень сайта `/` —
   индексируемый статический маркетинг (генератор `frontend/tools/seo`,
   выход `dist-seo`, честный 404 вне `/app`), письма и легаси-хэш-ссылки
-  ведут на `/app/…` (redirect-скрипт из `redirect-map.json`, CSP-хэш в
-  `security-headers.inc`). Восстановление последней вкладки сохранено
+  ведут на `/app/…` (redirect-скрипт — генерируемый артефакт
+  `public/legacy-redirect.js` из `redirect-map.json`, подключается внешним
+  тегом, CSP — `script-src 'self'` без хэшей; дрифт ловят
+  `tools/seo/redirect-map.drift.test.mjs` и CI-гейт с `git diff`, ревью
+  Коммита 2 — I3). Восстановление последней вкладки сохранено
   (localStorage `marketplace_active_view`, значения 1:1 = имена маршрутов);
 - **TanStack Query v5** — серверный кэш вместо ручных useState+useEffect:
   ключи `['products', …]` (список страницы + App-список), `['stats']`,
@@ -457,7 +460,11 @@ exit 0) и сверкой checksums с официальными колёсами
 - **Debounce поиска** — `hooks/useDebouncedValue` (300 мс): в queryKey
   уходит задержанное значение, инпут остаётся мгновенным;
 - **Vitest** — `vitest.config.js` (jsdom) + `src/test/setup.js`, тесты в
-  `src/**/*.test.{js,jsx}`; в CI добавлен шаг `npm run test`.
+  `src/**/*.test.{js,jsx}`; в CI добавлен шаг `npm run test`. Ревью Коммита 2
+  (I3): включён и `tools/seo/**/*.test.mjs` — дрифт-гейт артефакта
+  `legacy-redirect.js` против `redirect-map.json`. Сборка —
+  `npm run build` = `node tools/seo/build.mjs && vite build`: генерация
+  артефакта до vite, чтобы тот скопировал его из `public/` в `dist/`.
 
 Push вместо polling + миниатюры (Round 8):
 

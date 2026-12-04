@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node tools/seo/build.mjs && vite build",
     "preview": "vite preview",
     "lint": "eslint \"src/**/*.{js,jsx}\" --report-unused-disable-directives",
     "lint:fix": "eslint \"src/**/*.{js,jsx}\" --fix",

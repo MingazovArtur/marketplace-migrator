@@ -42,6 +42,9 @@ SERVER_EVENTS = frozenset(
         "public_target_change",
         "public_columns_applied",
         "public_claim_ok",
+        # ревью M1: идемпотентный повтор claim / параллельный проигравший —
+        # отдельное имя, чтобы public_claim_ok считался ровно один раз
+        "public_claim_repeat",
         "public_claim_fail",
     }
 )

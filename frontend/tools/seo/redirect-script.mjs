@@ -1,0 +1,47 @@
+/* Единственный рендерер canonical legacy-redirect-скрипта (ревью Коммита 2,
+ * I3/3.4: «карта pub-страниц живёт в двух местах» — устранено).
+ *
+ * Источник правды — tools/seo/redirect-map.json. Всё остальное — артефакты
+ * генерации, руками не правятся:
+ *   1. frontend/public/legacy-redirect.js — пишет build.mjs (и он же
+ *      копируется в dist-seo/); раздаётся с корня сайта как
+ *      /legacy-redirect.js (regex-location nginx для .js) и попадает в
+ *      dist/ при vite build (public/ копируется целиком);
+ *   2. frontend/index.html и страницы dist-seo (layout.mjs) подключают
+ *      артефакт тегом <script src="/legacy-redirect.js"> — синхронного,
+ *      в <head>: редирект обязан сработать до старта SPA.
+ *
+ * Дрифт (правка карты без перегенерации артефакта) ловят два гейта:
+ *   - vitest-тест redirect-map.drift.test.mjs (npm test, см. vitest.config.js);
+ *   - CI-шаг «Дрифт-гейт»: node tools/seo/build.mjs && git diff --exit-code.
+ */
+
+const sq = (v) => `'${v}'`; // значения карты управляемые — кавычек внутри нет
+
+/** Тело скрипта (без шапки-комментария) — как раньше шло инлайном в index.html. */
+export function renderRedirectScript(m) {
+  return [
+    '(function () {',
+    '  var h = location.hash;',
+    "  if (h.indexOf('#/') !== 0) return;",
+    "  var rest = h.slice(2), q = rest.indexOf('?');",
+    '  var path = q < 0 ? rest : rest.slice(q);',
+    "  var query = q < 0 ? '' : rest.slice(q);",
+    `  var pub = [${m.public.map(sq).join(',')}];`,
+    `  var base = pub.indexOf(path) >= 0 ? ${sq(m.public_base)} : ${sq(m.app_base)};`,
+    '  location.replace(base + path + query);',
+    '})();',
+  ].join('\n');
+}
+
+const HEADER = [
+  '// СГЕНЕРИРОВАНО из tools/seo/redirect-map.json (tools/seo/build.mjs).',
+  '// НЕ редактировать руками: правьте карту и перегенерируйте сборкой',
+  '// `node tools/seo/build.mjs`. Дрифт ловят redirect-map.drift.test.mjs',
+  '// (npm test) и CI-шаг с git diff --exit-code (ревью Коммита 2, I3).',
+].join('\n');
+
+/** Полное содержимое артефакта public/legacy-redirect.js (шапка + тело). */
+export function renderRedirectArtifact(m) {
+  return `${HEADER}\n${renderRedirectScript(m)}\n`;
+}

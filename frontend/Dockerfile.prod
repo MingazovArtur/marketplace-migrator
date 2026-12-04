@@ -8,9 +8,12 @@ ENV VITE_API_URL=${VITE_API_URL}
 # Round 38 (SEO-инфра): домен статического корня — canonical/OG/sitemap/robots
 ARG SITE_URL=https://migplace.ru
 ENV SITE_URL=${SITE_URL}
+# Ревью Коммита 2 (I3): npm run build = `node tools/seo/build.mjs && vite
+# build` — генерация артефакта public/legacy-redirect.js из redirect-map.json
+# идёт ДО vite, чтобы тот скопировал его из public/ в dist/; тот же запуск
+# строит и статический маркетинг-корень dist-seo/ (index/404/robots/sitemap
+# + копия legacy-redirect.js для раздачи с корня).
 RUN npm run build
-# Round 38: статический маркетинг-корень (index/404/robots/sitemap) в dist-seo/
-RUN node tools/seo/build.mjs
 
 FROM nginx:1.31-alpine
 # Round 38: SPA — в /app, статика dist-seo — в корень раздачи

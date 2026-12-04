@@ -4,9 +4,11 @@
  * Вызывается только из build.mjs; в коммите 5 сюда же лягут 18 страниц
  * контент-матрицы — шаблон уже читает массив записей pages.json.
  *
- * Инжект redirect-скрипта: build.mjs передаёт готовый <script>…</script>
- * (canonical из redirect-map.json) — кладём его в <head> первым, чтобы
- * редирект сработал до любых других ресурсов.
+ * Redirect-скрипт (ревью Коммита 2, I3): подключается ВНЕШНИМ тегом
+ * <script src="/legacy-redirect.js"> — это артефакт генерации из
+ * redirect-map.json (tools/seo/redirect-script.mjs), лежит в корне
+ * dist-seo/ и раздаётся с корня сайта. Тег — первый в <head>:
+ * редирект обязан сработать до любых других ресурсов.
  */
 
 export const SITE_NAME = 'Marketplace Migrator';
@@ -207,7 +209,7 @@ ${contacts}
 }
 
 /* Полный HTML-документ страницы.
- * ctx = { siteUrl, buildDate, redirectScriptHtml } (готовит build.mjs). */
+ * ctx = { siteUrl, buildDate } (готовит build.mjs). */
 export function renderPage(page, ctx) {
   const url = page.canonical ? `${ctx.siteUrl}${page.canonical}` : `${ctx.siteUrl}/`;
   const noindex = (page.robots || '').includes('noindex');
@@ -227,7 +229,7 @@ export function renderPage(page, ctx) {
 <html lang="ru">
   <head>
     <meta charset="UTF-8">
-${ctx.redirectScriptHtml}
+    <script src="/legacy-redirect.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${esc(page.title)}</title>
     <meta name="description" content="${esc(page.description)}">

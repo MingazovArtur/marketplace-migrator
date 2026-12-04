@@ -132,14 +132,26 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       # Round 38 (SEO-инфра): гейты до установки зависимостей — падают быстро.
-      # 1) в src не осталось литералов хэш-ссылок; 2) сборка dist-seo заодно
-      # сверяет redirect-скрипт: index.html ↔ redirect-map.json ↔ CSP-хэш
-      # в deploy/nginx/conf.d/security-headers.inc (sha256 canonical-скрипта).
+      # 1) в src не осталось литералов хэш-ссылок; 2) сборка dist-seo
+      # перегенерирует артефакт public/legacy-redirect.js из redirect-map.json
+      # и сверяет подключение в index.html + CSP (script-src 'self' без
+      # sha256 — ревью Коммита 2, I3); 3) дрифт-гейт — перегенерированный
+      # артефакт обязан совпадать с закоммиченным (git diff --exit-code):
+      # правка карты «руками без перегенерации» роняет CI. Локально тот же
+      # инвариант держит vitest-тест tools/seo/redirect-map.drift.test.mjs.
       - name: Гейт: нет хэш-ссылок в src (литерал #/)
         run: node tools/check-no-hash-links.mjs
 
-      - name: Гейт: SEO-статика + синхронизация redirect-скрипта (index.html ↔ карта ↔ CSP)
+      - name: Гейт: SEO-статика + артефакт redirect-скрипта (index.html ↔ карта ↔ CSP)
         run: node tools/seo/build.mjs
+
+      - name: Дрифт-гейт: legacy-redirect.js = генерация из redirect-map.json
+        run: |
+          if ! git diff --exit-code -- public/legacy-redirect.js; then
+            echo "ОШИБКА: frontend/public/legacy-redirect.js разошёлся с redirect-map.json."
+            echo "Правьте карту (tools/seo/redirect-map.json) и перегенерируйте: node tools/seo/build.mjs"
+            exit 1
+          fi
 
       - name: Установка зависимостей
         run: npm ci

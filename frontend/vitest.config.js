@@ -13,6 +13,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.js'],
-    include: ['src/**/*.test.{js,jsx}'],
+    // src/** — тесты приложения; tools/seo/** — дрифт-гейты сборки
+    // (redirect-map.drift.test.mjs: артефакт legacy-redirect.js обязан
+    // совпадать с генерацией из redirect-map.json — ревью Коммита 2, I3).
+    include: ['src/**/*.test.{js,jsx}', 'tools/seo/**/*.test.mjs'],
   },
 });
