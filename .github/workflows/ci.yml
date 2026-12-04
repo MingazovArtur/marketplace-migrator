@@ -123,6 +123,16 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      # Round 38 (SEO-инфра): гейты до установки зависимостей — падают быстро.
+      # 1) в src не осталось литералов хэш-ссылок; 2) сборка dist-seo заодно
+      # сверяет redirect-скрипт: index.html ↔ redirect-map.json ↔ CSP-хэш
+      # в deploy/nginx/conf.d/security-headers.inc (sha256 canonical-скрипта).
+      - name: Гейт: нет хэш-ссылок в src (литерал #/)
+        run: node tools/check-no-hash-links.mjs
+
+      - name: Гейт: SEO-статика + синхронизация redirect-скрипта (index.html ↔ карта ↔ CSP)
+        run: node tools/seo/build.mjs
+
       - name: Установка зависимостей
         run: npm ci
 

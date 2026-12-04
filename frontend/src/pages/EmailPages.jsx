@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import Icon from '../components/icons';
 
@@ -24,16 +25,16 @@ const Shell = ({ children }) => (
     <div style={WRAP}>
       <div style={CARD}>{children}</div>
       <p style={{ textAlign: 'center', marginTop: '1.25rem', fontSize: '0.85rem' }}>
-        <a href="#/" style={LINK}>
+        <Link to="/" style={LINK}>
           ← На главную
-        </a>
+        </Link>
       </p>
     </div>
   </div>
 );
 
 /* ============================================================
-   Подтверждение email: #/verify-email?token=...
+   Подтверждение email: /app/verify-email?token=...
    ============================================================ */
 export const VerifyEmailPage = ({ token }) => {
   const [state, setState] = useState(token ? 'loading' : 'error');
@@ -97,9 +98,9 @@ export const VerifyEmailPage = ({ token }) => {
             Email подтверждён
           </h1>
           <p style={TEXT}>{message}</p>
-          <a href="#/" className="btn btn-primary" style={{ display: 'inline-block' }}>
+          <Link to="/" className="btn btn-primary" style={{ display: 'inline-block' }}>
             Войти в сервис
-          </a>
+          </Link>
         </>
       )}
       {state === 'error' && (
@@ -109,9 +110,9 @@ export const VerifyEmailPage = ({ token }) => {
             {message} Возможно, ссылка просрочена (действует 24 часа). Войдите в аккаунт — в шапке
             будет кнопка «Отправить письмо снова».
           </p>
-          <a href="#/" className="btn btn-primary" style={{ display: 'inline-block' }}>
+          <Link to="/" className="btn btn-primary" style={{ display: 'inline-block' }}>
             Войти
-          </a>
+          </Link>
         </>
       )}
     </Shell>
@@ -119,7 +120,7 @@ export const VerifyEmailPage = ({ token }) => {
 };
 
 /* ============================================================
-   Запрос сброса пароля: #/forgot-password
+   Запрос сброса пароля: /app/forgot-password
    ============================================================ */
 export const ForgotPasswordPage = () => {
   const [email, setEmail] = useState('');
@@ -188,16 +189,16 @@ export const ForgotPasswordPage = () => {
       )}
       <p style={{ ...TEXT, marginTop: '1.25rem', marginBottom: 0 }}>
         Вспомнили пароль?{' '}
-        <a href="#/" style={LINK}>
+        <Link to="/" style={LINK}>
           Войти
-        </a>
+        </Link>
       </p>
     </Shell>
   );
 };
 
 /* ============================================================
-   Сброс пароля: #/reset-password?token=...
+   Сброс пароля: /app/reset-password?token=...
    ============================================================ */
 export const ResetPasswordPage = ({ token }) => {
   const [password, setPassword] = useState('');
@@ -233,9 +234,9 @@ export const ResetPasswordPage = ({ token }) => {
       <Shell>
         <h1 style={TITLE}>❌ Ссылка недействительна</h1>
         <p style={TEXT}>В ссылке нет токена сброса. Запросите сброс заново.</p>
-        <a href="#/forgot-password" className="btn btn-primary" style={{ display: 'inline-block' }}>
+        <Link to="/forgot-password" className="btn btn-primary" style={{ display: 'inline-block' }}>
           Запросить сброс
-        </a>
+        </Link>
       </Shell>
     );
   }
@@ -259,9 +260,9 @@ export const ResetPasswordPage = ({ token }) => {
       {done ? (
         <>
           <p style={TEXT}>Пароль изменён. Войдите с новым паролем.</p>
-          <a href="#/" className="btn btn-primary" style={{ display: 'inline-block' }}>
+          <Link to="/" className="btn btn-primary" style={{ display: 'inline-block' }}>
             Войти
-          </a>
+          </Link>
         </>
       ) : (
         <form onSubmit={submit} style={{ textAlign: 'left' }}>

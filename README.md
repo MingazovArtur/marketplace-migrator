@@ -68,7 +68,7 @@ docker compose up --build   # API: localhost:8000 (swagger: /docs), фронт: 
 - **React 19** + **Vite** — клиентское SPA-приложение
 - **Custom Hooks** — управление состоянием (`useAuth`, `useProducts`, `useMigration`, `useDebouncedValue`)
 - **CSS Variables** — адаптивная дизайн-система с поддержкой тёмной и светлой тем
-- **react-router-dom (HashRouter)** — хэш-навигация SPA: работает на любой статической раздаче, без серверных rewrite
+- **react-router-dom (BrowserRouter)** — SPA под `/app` (в проде basename `/app`, в dev `/`): корень сайта — индексируемый статический маркетинг (генератор `frontend/tools/seo`, выход `dist-seo`), честный 404 вне `/app`; легаси-хэш-ссылки редиректятся скриптом из `redirect-map.json`
 
 ### Инфраструктура
 - **Docker + Docker Compose** — изолированная конфигурация для `dev` и `prod` (в проде — лимиты памяти и CPU)
@@ -84,7 +84,8 @@ docker compose up --build   # API: localhost:8000 (swagger: /docs), фронт: 
 │  Nginx (порт 80/443)                                        │
 │  ├── /api/*   → backend:8000 (FastAPI)                      │
 │  ├── /media/* → backend:8000 (авторизованная раздача фото)  │
-│  └── /*       → frontend (React SPA)                        │
+│  ├── /app/*   → frontend (React SPA, noindex, catch-all)    │
+│  └── /*       → статический маркетинг (dist-seo, 404)       │
 └───────────────┬───────────────────────────┬─────────────────┘
                 │                           │
                 ▼                           ▼

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import Button from '../common/Button';
 import Icon from '../icons';
 
@@ -145,8 +146,8 @@ const Landing = ({ onOpenAuth }) => (
         ))}
       </div>
       <div style={{ textAlign: 'center', marginTop: '2rem' }}>
-        <a
-          href="#/help"
+        <Link
+          to="/help"
           style={{
             color: 'var(--accent-primary)',
             textDecoration: 'none',
@@ -154,7 +155,7 @@ const Landing = ({ onOpenAuth }) => (
           }}
         >
           Подробнее в справке →
-        </a>
+        </Link>
       </div>
     </section>
 
@@ -171,8 +172,8 @@ const Landing = ({ onOpenAuth }) => (
         flexWrap: 'wrap',
       }}
     >
-      <a
-        href="#/help"
+      <Link
+        to="/help"
         style={{
           color: 'var(--text-muted)',
           display: 'inline-flex',
@@ -182,13 +183,13 @@ const Landing = ({ onOpenAuth }) => (
       >
         <Icon name="book" size={16} />
         Как это работает
-      </a>
-      <a href="#/privacy" style={{ color: 'var(--text-muted)' }}>
+      </Link>
+      <Link to="/privacy" style={{ color: 'var(--text-muted)' }}>
         Политика конфиденциальности
-      </a>
-      <a href="#/terms" style={{ color: 'var(--text-muted)' }}>
+      </Link>
+      <Link to="/terms" style={{ color: 'var(--text-muted)' }}>
         Пользовательское соглашение
-      </a>
+      </Link>
     </footer>
   </div>
 );

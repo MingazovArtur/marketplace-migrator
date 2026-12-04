@@ -438,13 +438,16 @@ exit 0) и сверкой checksums с официальными колёсами
 
 Фронтенд-модернизация (Round 7):
 
-- **React Router 7 (HashRouter)** — маршруты вместо стейта `currentView`:
+- **React Router 7 (BrowserRouter, Round 38)** — маршруты вместо стейта `currentView`:
   рабочие виды `/dashboard`, `/products`, `/import`, `/mapping`, `/specs`,
   `/specs-monitor` (только админ), `/templates`, `/history`; публичные
-  страницы на прежних хэш-URL (`/privacy`, `/terms`, `/help`,
-  `/verify-email`, `/forgot-password`, `/reset-password`). HashRouter —
-  осознанно: SPA отдаётся с `/` без catch-all на сервере, а публичные
-  страницы уже жили на хэше. Восстановление последней вкладки сохранено
+  страницы `/privacy`, `/terms`, `/help`, `/verify-email`,
+  `/forgot-password`, `/reset-password`. Round 38 (SEO-инфра): BrowserRouter
+  с basename `/app` (прод; в dev — `/`) вместо HashRouter: корень сайта `/` —
+  индексируемый статический маркетинг (генератор `frontend/tools/seo`,
+  выход `dist-seo`, честный 404 вне `/app`), письма и легаси-хэш-ссылки
+  ведут на `/app/…` (redirect-скрипт из `redirect-map.json`, CSP-хэш в
+  `security-headers.inc`). Восстановление последней вкладки сохранено
   (localStorage `marketplace_active_view`, значения 1:1 = имена маршрутов);
 - **TanStack Query v5** — серверный кэш вместо ручных useState+useEffect:
   ключи `['products', …]` (список страницы + App-список), `['stats']`,

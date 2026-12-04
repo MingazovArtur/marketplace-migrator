@@ -1,13 +1,14 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import Icon from '../icons';
 import Button from '../common/Button';
 import ProfileMenu from '../profile/ProfileMenu';
 
 const HelpLink = () => (
-  <a href="#/help" className="topbar-help-link" title="Гайд по переносу товаров и справка">
+  <Link to="/help" className="topbar-help-link" title="Гайд по переносу товаров и справка">
     <Icon name="help" size={18} />
     Помощь
-  </a>
+  </Link>
 );
 
 const TopBar = ({ isAuthenticated, user, onOpenAuth, onLogout, onOpenHistory }) => (

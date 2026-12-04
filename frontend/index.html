@@ -6,6 +6,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Marketplace Migrator — перенос карточек товаров между Ozon, Wildberries, Яндекс Маркетом и Магнит Маркетом" />
     <title>Marketplace Migrator</title>
+    <!-- Round 38 (SEO-инфра): это shell SPA под /app — рабочее приложение,
+         индексировать нечего (плюс X-Robots-Tag на уровне nginx). -->
+    <meta name="robots" content="noindex, nofollow" />
+    <!-- legacy-hash-redirect: точная копия скрипта, генерируемого из
+         frontend/tools/seo/redirect-map.json (карта одна — правится там).
+         Идентичность этой копии проверяет `node tools/seo/build.mjs` (CI),
+         sha256-хэш этого содержимого — в deploy/nginx/conf.d/
+         security-headers.inc (CSP, script-src). Содержимое тега <script>
+         байт-в-байт равно canonical-скрипту — без отступов внутри. -->
+    <script>(function () {
+  var h = location.hash;
+  if (h.indexOf('#/') !== 0) return;
+  var rest = h.slice(2), q = rest.indexOf('?');
+  var path = q < 0 ? rest : rest.slice(0, q);
+  var query = q < 0 ? '' : rest.slice(q);
+  var pub = ['privacy','terms','help','verify-email','forgot-password','reset-password'];
+  var base = pub.indexOf(path) >= 0 ? '/app/' : '/app/';
+  location.replace(base + path + query);
+})();</script>
   </head>
   <body>
     <div id="root"></div>

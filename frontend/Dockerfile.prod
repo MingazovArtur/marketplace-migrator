@@ -5,8 +5,15 @@ RUN npm ci
 COPY . .
 ARG VITE_API_URL=/api
 ENV VITE_API_URL=${VITE_API_URL}
+# Round 38 (SEO-инфра): домен статического корня — canonical/OG/sitemap/robots
+ARG SITE_URL=https://migplace.ru
+ENV SITE_URL=${SITE_URL}
 RUN npm run build
+# Round 38: статический маркетинг-корень (index/404/robots/sitemap) в dist-seo/
+RUN node tools/seo/build.mjs
 
 FROM nginx:1.31-alpine
-COPY --from=build /app/dist /usr/share/nginx/html
+# Round 38: SPA — в /app, статика dist-seo — в корень раздачи
+COPY --from=build /app/dist /usr/share/nginx/html/app
+COPY --from=build /app/dist-seo/ /usr/share/nginx/html/
 EXPOSE 80

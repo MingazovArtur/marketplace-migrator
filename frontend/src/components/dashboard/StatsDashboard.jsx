@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import EmptyState from '../common/EmptyState';
 import Icon from '../icons';
@@ -42,6 +43,7 @@ const fetchDashboardStats = async (days) => {
 };
 
 const StatsDashboard = () => {
+  const navigate = useNavigate();
   const [days, setDays] = useState(7);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -107,9 +109,7 @@ const StatsDashboard = () => {
           title={`За последние ${days} дней операций не было`}
           description="Импортируйте товары и выполните первую миграцию — здесь появится сводка по активности, успешности и времени операций."
           actionLabel="Перейти к импорту"
-          onAction={() => {
-            window.location.hash = '#/';
-          }}
+          onAction={() => navigate('/')}
         />
       </div>
     );

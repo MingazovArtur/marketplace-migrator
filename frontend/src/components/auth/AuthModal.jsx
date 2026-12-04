@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import Button from '../common/Button';
 import { api } from '../../api';
 import Icon from '../icons';
@@ -167,8 +168,8 @@ const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin }) => {
               autoComplete="current-password"
             />
             <div style={{ textAlign: 'right', margin: '0.5rem 0 0.75rem' }}>
-              <a
-                href="#/forgot-password"
+              <Link
+                to="/forgot-password"
                 onClick={onClose}
                 style={{
                   color: 'var(--accent-primary)',
@@ -177,7 +178,7 @@ const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin }) => {
                 }}
               >
                 Забыли пароль?
-              </a>
+              </Link>
             </div>
             <div className="modal-actions">
               <Button type="submit" disabled={loading} loading={loading}>
@@ -262,23 +263,23 @@ const AuthModal = ({ isOpen, initialTab = 'login', onClose, onLogin }) => {
                 style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}
               >
                 Я принимаю{' '}
-                <a
-                  href="#/terms"
+                <Link
+                  to="/terms"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: 'var(--accent-primary)' }}
                 >
                   условия оферты
-                </a>{' '}
+                </Link>{' '}
                 и{' '}
-                <a
-                  href="#/privacy"
+                <Link
+                  to="/privacy"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: 'var(--accent-primary)' }}
                 >
                   политику конфиденциальности
-                </a>
+                </Link>
               </span>
             </label>
 

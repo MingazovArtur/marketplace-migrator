@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Button from '../common/Button';
 import Icon from '../icons';
 import { api } from '../../api';
@@ -63,6 +64,7 @@ const formatDate = (iso) => {
 };
 
 const HistoryView = () => {
+  const navigate = useNavigate();
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('');
@@ -142,13 +144,9 @@ const HistoryView = () => {
         title="История операций пуста"
         description="Здесь будут отображаться все ваши импорты, миграции и выгрузки. Импортируйте первый файл — и журнал заполнится."
         actionLabel="Перейти к импорту"
-        onAction={() => {
-          window.location.hash = '#/';
-        }}
+        onAction={() => navigate('/')}
         secondaryLabel="Как это работает"
-        onSecondary={() => {
-          window.location.hash = '#/help';
-        }}
+        onSecondary={() => navigate('/help')}
       />
     );
   };

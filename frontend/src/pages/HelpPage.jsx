@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import Icon from '../components/icons';
 import { resetOnboarding } from '../components/onboarding/onboardingStorage';
 import { restartWizard } from '../components/onboarding/firstMigrationStorage';
@@ -107,128 +108,132 @@ const FAQ = [
   },
 ];
 
-const HelpPage = () => (
-  <div className="public-layout">
-    <div style={SECTION}>
-      <h1
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '0.75rem',
-          marginBottom: '0.5rem',
-        }}
-      >
-        <IconWrap name="book" size={34} />
-        Как это работает
-      </h1>
-      <p style={{ color: 'var(--text-secondary)', marginBottom: '2rem', textAlign: 'center' }}>
-        Перенос товаров между маркетплейсами за 6 шагов — от файла выгрузки до готового XLSX.
-      </p>
+const HelpPage = () => {
+  const navigate = useNavigate();
 
-      <h2 style={{ marginBottom: '1rem' }}>6 шагов к запуску продаж на новой площадке</h2>
-      {STEPS_CONTENT.map((s, i) => (
-        <div key={i} style={CARD}>
-          <h3
-            style={{ margin: '0 0 0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+  return (
+    <div className="public-layout">
+      <div style={SECTION}>
+        <h1
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.75rem',
+            marginBottom: '0.5rem',
+          }}
+        >
+          <IconWrap name="book" size={34} />
+          Как это работает
+        </h1>
+        <p style={{ color: 'var(--text-secondary)', marginBottom: '2rem', textAlign: 'center' }}>
+          Перенос товаров между маркетплейсами за 6 шагов — от файла выгрузки до готового XLSX.
+        </p>
+
+        <h2 style={{ marginBottom: '1rem' }}>6 шагов к запуску продаж на новой площадке</h2>
+        {STEPS_CONTENT.map((s, i) => (
+          <div key={i} style={CARD}>
+            <h3
+              style={{ margin: '0 0 0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+            >
+              <IconWrap name={s.icon} />
+              {s.title}
+            </h3>
+            <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{s.desc}</p>
+          </div>
+        ))}
+
+        <h2
+          style={{
+            marginTop: '2rem',
+            marginBottom: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+          }}
+        >
+          <IconWrap name="tag" size={22} />
+          Статусы товаров
+        </h2>
+        {STATUSES.map((s, i) => (
+          <div key={i} style={{ ...CARD, display: 'flex', gap: '0.75rem', alignItems: 'baseline' }}>
+            <span
+              style={{
+                color: s.color,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                minWidth: 90,
+              }}
+            >
+              {s.label}
+            </span>
+            <span style={{ color: 'var(--text-secondary)' }}>{s.desc}</span>
+          </div>
+        ))}
+
+        <h2
+          style={{
+            marginTop: '2rem',
+            marginBottom: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+          }}
+        >
+          <IconWrap name="help" size={22} color="var(--accent-warning)" />
+          Частые вопросы
+        </h2>
+        {FAQ.map((faq, i) => (
+          <div key={i} style={CARD}>
+            <h4 style={{ margin: '0 0 0.5rem' }}>{faq.q}</h4>
+            <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{faq.a}</p>
+          </div>
+        ))}
+
+        <div
+          style={{
+            marginTop: '2rem',
+            textAlign: 'center',
+            display: 'flex',
+            gap: '1rem',
+            justifyContent: 'center',
+            flexWrap: 'wrap',
+          }}
+        >
+          <Link
+            to="/"
+            className="btn btn-primary"
+            style={{ padding: '0.6rem 1.25rem', borderRadius: 6, textDecoration: 'none' }}
           >
-            <IconWrap name={s.icon} />
-            {s.title}
-          </h3>
-          <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{s.desc}</p>
-        </div>
-      ))}
-
-      <h2
-        style={{
-          marginTop: '2rem',
-          marginBottom: '1rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-        }}
-      >
-        <IconWrap name="tag" size={22} />
-        Статусы товаров
-      </h2>
-      {STATUSES.map((s, i) => (
-        <div key={i} style={{ ...CARD, display: 'flex', gap: '0.75rem', alignItems: 'baseline' }}>
-          <span
-            style={{
-              color: s.color,
-              fontWeight: 700,
-              whiteSpace: 'nowrap',
-              minWidth: 90,
+            ← На главную
+          </Link>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              resetOnboarding();
+              navigate('/');
             }}
+            style={{ padding: '0.6rem 1.25rem', borderRadius: 6 }}
           >
-            {s.label}
-          </span>
-          <span style={{ color: 'var(--text-secondary)' }}>{s.desc}</span>
-        </div>
-      ))}
-
-      <h2
-        style={{
-          marginTop: '2rem',
-          marginBottom: '1rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-        }}
-      >
-        <IconWrap name="help" size={22} color="var(--accent-warning)" />
-        Частые вопросы
-      </h2>
-      {FAQ.map((faq, i) => (
-        <div key={i} style={CARD}>
-          <h4 style={{ margin: '0 0 0.5rem' }}>{faq.q}</h4>
-          <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{faq.a}</p>
-        </div>
-      ))}
-
-      <div
-        style={{
-          marginTop: '2rem',
-          textAlign: 'center',
-          display: 'flex',
-          gap: '1rem',
-          justifyContent: 'center',
-          flexWrap: 'wrap',
-        }}
-      >
-        <a
-          href="#/"
-          className="btn btn-primary"
-          style={{ padding: '0.6rem 1.25rem', borderRadius: 6, textDecoration: 'none' }}
-        >
-          ← На главную
-        </a>
-        <button
-          className="btn btn-secondary"
-          onClick={() => {
-            resetOnboarding();
-            window.location.hash = '#/';
-          }}
-          style={{ padding: '0.6rem 1.25rem', borderRadius: 6 }}
-        >
-          <Icon name="refresh" size={16} /> Пройти тур заново
-        </button>
-        {/* Мастер первой миграции: пошагово проводит реальную миграцию
+            <Icon name="refresh" size={16} /> Пройти тур заново
+          </button>
+          {/* Мастер первой миграции: пошагово проводит реальную миграцию
             (файл → проверка → площадка → перенос → XLSX). Нужен вход. */}
-        <button
-          className="btn btn-secondary"
-          onClick={() => {
-            window.location.hash = '#/products';
-            restartWizard();
-          }}
-          title="Пошагово провести первую миграцию (нужен вход)"
-          style={{ padding: '0.6rem 1.25rem', borderRadius: 6 }}
-        >
-          <Icon name="migrate" size={16} /> Мастер первой миграции
-        </button>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              navigate('/products');
+              restartWizard();
+            }}
+            title="Пошагово провести первую миграцию (нужен вход)"
+            style={{ padding: '0.6rem 1.25rem', borderRadius: 6 }}
+          >
+            <Icon name="migrate" size={16} /> Мастер первой миграции
+          </button>
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 export default HelpPage;

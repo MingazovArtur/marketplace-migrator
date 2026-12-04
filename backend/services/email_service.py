@@ -151,7 +151,8 @@ def validate_reset_token(raw_token: str):
 async def send_verification_email(user: User) -> bool:
     """Письмо подтверждения email (ссылка с JWT-токеном)."""
     token = generate_verify_token(user)
-    verify_url = f"{settings.PUBLIC_URL}/#/verify-email?token={token}"
+    # Round 38 (SEO-инфра): SPA живёт под /app — письма ведут туда же.
+    verify_url = f"{settings.PUBLIC_URL}/app/verify-email?token={token}"
 
     html = _render(
         "verify_email.html",
@@ -173,7 +174,7 @@ async def send_password_reset_email(user: User) -> bool:
     # generate_reset_token пишет в БД синхронно (SessionLocal) —
     # выносим в threadpool, чтобы не блокировать event loop (B-1, неделя 2)
     raw_token, _ = await asyncio.to_thread(generate_reset_token, user)
-    reset_url = f"{settings.PUBLIC_URL}/#/reset-password?token={raw_token}"
+    reset_url = f"{settings.PUBLIC_URL}/app/reset-password?token={raw_token}"
 
     html = _render(
         "reset_password.html",
@@ -197,7 +198,9 @@ async def send_welcome_email(user: User) -> bool:
         "welcome.html",
         {
             "username": user.username,
-            "login_url": f"{settings.PUBLIC_URL}/#/login",
+            # Round 38: маршрута /login в SPA нет (wildcard ведёт на лендинг)
+            # — сразу на гостевой корень /app/.
+            "login_url": f"{settings.PUBLIC_URL}/app/",
             "service_name": settings.SMTP_FROM_NAME,
         },
     )
@@ -234,7 +237,8 @@ async def send_batch_migration_email(
             "errors": errors,
             "duration_sec": max(1, round((duration_ms or 0) / 1000)),
             "error_sample": (error_sample or [])[:5],
-            "login_url": f"{settings.PUBLIC_URL}/#/login",
+            # Round 38: без /login — сразу на гостевой корень /app/.
+            "login_url": f"{settings.PUBLIC_URL}/app/",
             "service_name": settings.SMTP_FROM_NAME,
         },
     )

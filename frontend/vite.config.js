@@ -2,7 +2,12 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vitejs.dev/config/
-export default defineConfig({
+// Round 38 (SEO-инфра): в проде SPA монтируется под /app (статический
+// маркетинг-корень на / генерируется отдельно — tools/seo/build.mjs),
+// поэтому ассеты собираются с базой '/app/'. В dev сервер остаётся на
+// корне :5173 — база '/'.
+export default defineConfig(({ mode }) => ({
+  base: mode === 'production' ? '/app/' : '/',
   plugins: [react()],
   server: {
     // Дев-сервер слушает все интерфейсы: так фронт-контейнер доступен и с
@@ -30,4 +35,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

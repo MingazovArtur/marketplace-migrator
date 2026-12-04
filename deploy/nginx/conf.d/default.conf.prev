@@ -1,0 +1,67 @@
+limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
+
+server {
+    listen 80;
+    server_name _;
+
+    # Базовые security-заголовки (С-6): наследуются всеми location
+    # БЕЗ собственных add_header (ниже — /api/, ACME, SPA).
+    include /etc/nginx/conf.d/security-headers.inc;
+
+    # ACME challenge для certbot
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    # API → backend.
+    # В-2 (постмортем 03.12): ^~ (blocking prefix) — regex-локация статики
+    # ниже больше НЕ перехватывает /api/...js и прочее; без ^~ префиксная
+    # локация проигрывает regex-локации по правилу приоритетов nginx.
+    location ^~ /api/ {
+        limit_req zone=api burst=20 nodelay;
+        proxy_pass http://backend:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        client_max_body_size 20m;
+    }
+
+    # Медиа (копии фото) — через backend: авторизация (владелец/админ)
+    # и ownership-проверка (routers/media.py). Кэш приватный: файл зависит от куки.
+    # В-2: ^~ — оригиналы фото (.jpg/.png/.svg) раньше уходили в regex-локацию
+    # статики и получали 404; проверка: curl -I http://<host>/media/<файл>.jpg → 200.
+    # С-6: свой add_header (Cache-Control) отменяет наследование заголовков
+    # с уровня server — подключаем security-заголовки явно.
+    location ^~ /media/ {
+        limit_req zone=api burst=20 nodelay;
+        proxy_pass http://backend:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        expires 7d;
+        add_header Cache-Control "private";
+        include /etc/nginx/conf.d/security-headers.inc;
+    }
+
+    # Статика фронта с долгим кэшем.
+    # С-6: свой add_header — security-заголовки подключаются явно.
+    location ~* \.(js|css|png|jpg|jpeg|svg|woff2?)$ {
+        root /usr/share/nginx/html;
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+        include /etc/nginx/conf.d/security-headers.inc;
+    }
+
+    # SPA
+    location / {
+        root /usr/share/nginx/html;
+        try_files $uri $uri/ /index.html;
+    }
+
+    gzip on;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+}

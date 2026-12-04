@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 
 const WRAP = { maxWidth: 860, margin: '0 auto', padding: '2rem 1.5rem 4rem' };
 const H1 = { marginBottom: '1.5rem' };
@@ -23,12 +24,12 @@ const Shell = ({ title, children }) => (
         оператора.
       </p>
       <footer style={{ marginTop: '3rem', display: 'flex', gap: '1.5rem', fontSize: '0.85rem' }}>
-        <a href="#/privacy" style={{ color: 'var(--text-muted)' }}>
+        <Link to="/privacy" style={{ color: 'var(--text-muted)' }}>
           Политика конфиденциальности
-        </a>
-        <a href="#/terms" style={{ color: 'var(--text-muted)' }}>
+        </Link>
+        <Link to="/terms" style={{ color: 'var(--text-muted)' }}>
           Пользовательское соглашение
-        </a>
+        </Link>
       </footer>
     </div>
   </div>

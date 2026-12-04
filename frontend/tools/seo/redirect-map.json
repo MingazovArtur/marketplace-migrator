@@ -1,0 +1,6 @@
+{
+  "_comment": "Единственный источник карты legacy-редиректов хэш-ссылок (Round 38, коммит 1 «SEO-инфра»). Отсюда tools/seo/build.mjs генерирует canonical-скрипт: точная копия вставлена в frontend/index.html и инжектится в статические страницы (сверка — гейт build.mjs в CI), sha256 содержимого — в deploy/nginx/conf.d/security-headers.inc (CSP script-src). В коммите 5 (статические privacy/terms/help) public_base переключится с '/app/' на '/': карта одна, правка в одном месте — скрипт, index.html и CSP-хэш обновит та же сборка.",
+  "public": ["privacy", "terms", "help", "verify-email", "forgot-password", "reset-password"],
+  "public_base": "/app/",
+  "app_base": "/app/"
+}

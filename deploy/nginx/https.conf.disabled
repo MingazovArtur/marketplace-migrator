@@ -9,6 +9,10 @@
 #   bash deploy/https/setup-https.sh vashdomen.ru admin@vashdomen.ru
 # Скрипт выпустит сертификат, подставит домен вместо __DOMAIN__
 # и положит результат в deploy/nginx/conf.d/https.conf.
+#
+# Round 38 (SEO-инфра): применена схема «статический корень + SPA /app»
+# (зеркально default.conf — тот же набор локейшенов и причин).
+# Откат: https.conf.disabled.prev (rename поверх, затем рестарт nginx).
 # ============================================================
 
 # --- Редирект HTTP → HTTPS только для домена ---
@@ -106,10 +110,28 @@ server {
         include /etc/nginx/conf.d/security-headers.inc;
     }
 
-    # SPA
+    # Round 38 (SEO-инфра): SPA под /app — noindex + no-cache на index,
+    # catch-all внутри /app. X-Robots-Tag always — и на 4xx/5xx-ответы.
+    location = /app { return 301 /app/; }
+    location /app/ {
+        root /usr/share/nginx/html;
+        try_files $uri $uri/ /app/index.html;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/conf.d/security-headers.inc;
+    }
+
+    # Маркетинг-статика: реальные файлы, честные 404.
     location / {
         root /usr/share/nginx/html;
-        try_files $uri $uri/ /index.html;
+        try_files $uri $uri/ =404;
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/conf.d/security-headers.inc;
+    }
+    error_page 404 /404.html;
+    location = /404.html {
+        root /usr/share/nginx/html;
+        internal;
     }
 
     gzip on;
