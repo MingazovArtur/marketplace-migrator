@@ -26,9 +26,11 @@
 F1: formula-injection guard).
 """
 
+import hashlib
 import io
 import logging
 import re
+import zipfile
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -114,6 +116,54 @@ def color_of(product: dict) -> str:
         if str(a.get("name", "")).strip().lower() == "цвет":
             return str(a.get("value") or "").strip()
     return ""
+
+
+# ------------------------- Коммит 10.1: принятые отклонения -------------------------
+
+# UZ-поля шаблона, куда при отсутствии перевода подставляется русский текст
+# (_ru_fallback). Ключ = колонка UZUM_COLUMNS, атрибут — имя атрибута товара.
+UZ_PLACEHOLDER_FIELDS = (
+    ("name_uz", "название uz"),
+    ("desc_uz", "описание uz"),
+    ("short_uz", "краткое описание uz"),
+    ("composition_uz", "состав uz"),
+)
+
+
+def uz_placeholder_columns(product: dict) -> list[str]:
+    """UZ-колонки, в которые вместо узбекского текста попадёт русский.
+
+    Реестр отклонений №3 (Коммит 10.1): перенос из RU-каталогов почти всегда
+    идёт без узбекского перевода — шаблон Uzum требует UZ-поля, поэтому
+    генератор подставляет русский текст. Счётчик таких товаров уходит в
+    отчёт выгрузки (uz_placeholder_count) с fix_hint «переведите».
+    """
+    attrs = {
+        str(a.get("name", "")).strip().lower(): str(a.get("value") or "").strip()
+        for a in (product.get("attributes") or [])
+    }
+    return [key for key, uz_attr in UZ_PLACEHOLDER_FIELDS if not attrs.get(uz_attr)]
+
+
+def uzum_macros_intact(data: bytes) -> bool:
+    """Integrity-гейт (Коммит 10.1): vbaProject.bin выгрузки == эталону.
+
+    Официальные макросы Uzum (подгрузка фильтров категории) — часть
+    принимающего контура кабинета: их нельзя ни модифицировать, ни
+    подменять. Сверяем sha256 xl/vbaProject.bin выгрузки с эталоном
+    uzum_official.xlsm. Любое расхождение = файл собран не из эталона.
+    Генератор макросы не исполняет и не трогает (openpyxl хранит
+    vbaProject.bin как непрозрачный блоб при keep_vba=True) — этот чек
+    закрепляет контракт тестом (CI падает на подменённом vba).
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            ours = hashlib.sha256(z.read("xl/vbaProject.bin")).hexdigest()
+        with zipfile.ZipFile(UZUM_TEMPLATE_PATH) as z:
+            ref = hashlib.sha256(z.read("xl/vbaProject.bin")).hexdigest()
+        return ours == ref
+    except (KeyError, zipfile.BadZipFile, OSError, FileNotFoundError):
+        return False
 
 
 # ------------------------- Категории эталона -------------------------
@@ -318,7 +368,15 @@ def build_uzum_workbook(products: list) -> bytes:
     logger.info(
         "📤 Uzum: выгрузка %d SKU в категории «%s» (эталон .xlsm)", len(products), category_path
     )
-    return buf.getvalue()
+    data = buf.getvalue()
+    # Инвариант эталонного пути (Коммит 10.1): макросы не тронуты
+    if not uzum_macros_intact(data):
+        logger.error("Uzum: vbaProject.bin выгрузки отличается от эталона — файл не выдаём")
+        raise ValueError(
+            "Целостность макросов шаблона Uzum нарушена (vbaProject.bin != эталон) — "
+            "обратитесь в поддержку"
+        )
+    return data
 
 
 def build_uzum_fallback_workbook(products: list, category_path: str, category_id: str) -> bytes:

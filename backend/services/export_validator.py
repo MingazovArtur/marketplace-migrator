@@ -256,6 +256,20 @@ def validate_product(product: dict, platform: str) -> list[dict]:
                 }
             )
 
+        # Коммит 10.1, реестр отклонений №4: ставка НДС не входит в файл
+        # шаблона — селлер выбирает её в кабинете ПОСЛЕ загрузки (пост-
+        # загрузочный чеклист). Предупреждение с fix_hint, не блокировка.
+        issues.append(
+            {
+                "field": "vat",
+                "level": "warning",
+                "message": (
+                    "Ставку НДС выберите в кабинете Uzum после загрузки — "
+                    "файл шаблона её не содержит"
+                ),
+            }
+        )
+
         # Штрихкод: EAN-13/UPC-A; занятый/невалидный код Uzum заменит своим —
         # предупреждение не нужно, пустое поле легально (инструкция п. 8)
 
@@ -299,10 +313,20 @@ def validate_products(products: list[dict], platform: str) -> dict:
                 }
             )
 
-    return {
+    result = {
         "total": len(products),
         "ready": ready,
         "with_warnings": with_warnings,
         "with_errors": with_errors,
         "issues": issues_by_product[:50],
     }
+
+    # Коммит 10.1, реестр отклонений №3: счётчик товаров, у которых русский
+    # текст попадёт в узбекские колонки (нет перевода) — в отчёт выгрузки
+    # и предпросмотр (фронт показывает с fix_hint «переведите»)
+    if platform == "uzum":
+        from services.xlsx_generator.uzum import uz_placeholder_columns
+
+        result["uz_placeholder_count"] = sum(1 for p in products if uz_placeholder_columns(p))
+
+    return result

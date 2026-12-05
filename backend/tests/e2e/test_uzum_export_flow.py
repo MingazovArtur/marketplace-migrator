@@ -69,7 +69,8 @@ def test_export_uzum_official_xlsm(client):
 
     r = client.get("/api/export/xlsx/uzum", headers=headers)
     assert r.status_code == 200, r.text
-    assert "spreadsheetml" in r.headers["content-type"]
+    # Коммит 10.1: .xlsm отдаётся с macroEnabled-типом (раньше spreadsheetml)
+    assert "macroenabled" in r.headers["content-type"].lower()
     assert (
         "uzum" in r.headers["content-disposition"] and ".xlsm" in r.headers["content-disposition"]
     )
@@ -138,5 +139,22 @@ def test_export_uzum_template_endpoint(client):
     r = client.get("/api/export/template/uzum", headers=headers)
     assert r.status_code == 200
     assert "uzum_official_template.xlsm" in r.headers["content-disposition"]
+    # Коммит 10.1: и эталон, и выгрузка — macroEnabled-тип
+    assert "macroenabled" in r.headers["content-type"].lower()
     with zipfile.ZipFile(io.BytesIO(r.content)) as z:
         assert "xl/vbaProject.bin" in z.namelist()
+
+
+def test_preview_reports_uz_placeholder_count(client):
+    """Коммит 10.1: предпросмотр uzum несёт uz_placeholder_count (RU в UZ)."""
+    uid, headers = _own_user(client)
+    _add_products(uid, 2, first_pid=400)
+
+    r = client.get("/api/export/preview/uzum", headers=headers)
+    assert r.status_code == 200, r.text
+    validation = r.json()["validation"]
+    assert validation["uz_placeholder_count"] == 2  # товары без UZ-перевода
+
+    # НДС — warning в issue-списке (пост-загрузочный чеклист)
+    flat_issues = [i for block in validation["issues"] for i in block["issues"]]
+    assert any(i["field"] == "vat" and i["level"] == "warning" for i in flat_issues)

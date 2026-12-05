@@ -489,6 +489,48 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
           </div>
         )}
 
+        {/* Коммит 10.1 (Uzum): официальные макросы .xlsm + пост-загрузочный чеклист */}
+        {platform === 'uzum' && (
+          <div className="card" style={{ padding: '0.9rem 1rem', marginBottom: '0.75rem' }}>
+            <h4
+              style={{ margin: '0 0 0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+            >
+              <Icon name="warning" size={16} /> Uzum: официальный шаблон .xlsm
+            </h4>
+            <div
+              className="alert alert-warning"
+              style={{ marginBottom: '0.6rem', padding: '0.6rem 0.8rem' }}
+            >
+              <div>
+                Файл содержит официальные макросы Uzum (подгружают фильтры категории). Мы не
+                изменяем и не исполняем их. Excel при открытии предупредит о макросах — это
+                нормально, нажмите «Включить содержимое».
+              </div>
+            </div>
+            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+              <strong>После загрузки файла в кабинете Uzum:</strong>
+              <ol style={{ margin: '0.3rem 0 0', paddingLeft: '1.2rem' }}>
+                <li>выберите ставку НДС — в файл шаблона она не входит;</li>
+                <li>заполните обязательные фильтры категории (макрос подгрузит список).</li>
+              </ol>
+            </div>
+            {typeof v.uz_placeholder_count === 'number' && v.uz_placeholder_count > 0 && (
+              <div
+                className="alert alert-warning"
+                style={{ marginTop: '0.6rem', marginBottom: 0, padding: '0.6rem 0.8rem' }}
+                role="status"
+              >
+                <div>
+                  ⚠️ У {v.uz_placeholder_count} из {v.total || 0} товаров в узбексские колонки
+                  (название/описание UZ) попадёт русский текст — перевода нет, а поля шаблона
+                  обязательны. Кабинет примет файл, но для витрины Узбекистана лучше перевести
+                  карточки.
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Сводка готовности */}
         {total > 0 && (
           <div className="export-validation">

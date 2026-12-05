@@ -15,14 +15,15 @@ UZUM_FREE_SKU_PER_MONTH (дефолт 50) уникальных SKU на поль
   - проверка (check) — до генерации: использовано + новые товары > лимит
     → QuotaExceededError (403, envelope QUOTA_EXCEEDED).
 
-Хранение: export_quota_usage (user_id, month, sku_count) — агрегат для
-быстрых чтений; export_quota_items — дедуп-журнал пар. Месяц — 'YYYY-MM'
-по UTC (календарный месяц без часовых поясов: лимит «мягкий», границу
-дня/часового пояса не считаем).
+Хранение (реестр схемы, Коммит 10.1): export_quota_usage — агрегат
+(user_id, month, platform) → sku_count для быстрых чтений;
+export_quota_items — дедуп-журнал, UNIQUE (user, month, platform,
+product). Месяц — 'YYYY-MM' по UTC (календарный месяц без часовых
+поясов: лимит «мягкий», границу дня/часового пояса не считаем).
 
 Остальные площадки (пока) без квот: PLATFORM_LIMITS содержит только
-uzum; добавление новой площадки = одна строка в словаре + колонка в
-миграции (Коммит 11 сделает измерение пер-площадочным для Kaspi).
+uzum; добавление новой площадки = одна строка в словаре (Коммит 11
+включит kaspi без новых миграций — платформа уже измерение агрегата).
 
 Сессии: sync SessionLocal (как funnel.py) — вызовы из async-роутов
 идут через asyncio.to_thread.
@@ -96,6 +97,7 @@ def get_quota_usage(user_id: int, platform: str) -> dict:
             .filter(
                 ExportQuotaUsage.user_id == user_id,
                 ExportQuotaUsage.month == month,
+                ExportQuotaUsage.platform == platform,
             )
             .one_or_none()
         )
@@ -130,6 +132,7 @@ def check_quota(user_id: int, platform: str, products: list[dict]) -> None:
             .filter(
                 ExportQuotaUsage.user_id == user_id,
                 ExportQuotaUsage.month == month,
+                ExportQuotaUsage.platform == platform,
             )
             .one_or_none()
         )
@@ -194,11 +197,16 @@ def consume_quota(user_id: int, platform: str, products: list[dict]) -> int:
                 .filter(
                     ExportQuotaUsage.user_id == user_id,
                     ExportQuotaUsage.month == month,
+                    ExportQuotaUsage.platform == platform,
                 )
                 .one_or_none()
             )
             if row is None:
-                db.add(ExportQuotaUsage(user_id=user_id, month=month, sku_count=inserted))
+                db.add(
+                    ExportQuotaUsage(
+                        user_id=user_id, month=month, platform=platform, sku_count=inserted
+                    )
+                )
             else:
                 row.sku_count = int(row.sku_count or 0) + inserted
         db.commit()

@@ -21,6 +21,29 @@ logger = logging.getLogger(__name__)
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
+# Коммит 10.1: .xlsm (официальный шаблон Uzum с VBA-макросами фильтров)
+# обязан отдаваться со своим MIME — часть кабинетов/антивирусов считает
+# workbook без macroEnabled-типа повреждённой и молча чинит её в .xlsx,
+# теряя vbaProject.bin. MIME следует ФАКТИЧЕСКОМУ формату файла (см.
+# export_mime): fallback-книга без эталона — честный .xlsx.
+XLSM_MIME = "application/vnd.ms-excel.sheet.macroEnabled.12"
+
+
+def export_mime(filename: str) -> str:
+    """MIME выгрузки по расширению имени: zip / xlsm / xlsx.
+
+    Единая точка для всех мест отдачи файлов (files.py, xlsx.py): раньше
+    .xlsm отдавался как XLSX_MIME. ZIP — архив категорий uzum (или других
+    площадок). Всё остальное — обычный XLSX.
+    """
+    name = (filename or "").lower()
+    if name.endswith(".zip"):
+        return "application/zip"
+    if name.endswith(".xlsm"):
+        return XLSM_MIME
+    return XLSX_MIME
+
+
 # Порог количества товаров, начиная с которого сборка XLSX автоматически уходит в очередь xlsx_export
 CELERY_XLSX_THRESHOLD = int(os.getenv("CELERY_XLSX_THRESHOLD", "30"))
 CELERY_XLSX_TIMEOUT_SEC = int(os.getenv("CELERY_XLSX_TIMEOUT_SEC", "180"))

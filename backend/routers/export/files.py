@@ -24,7 +24,7 @@ from routers.export._queries import (
     get_products_for_export_async,
     mark_exported,
 )
-from routers.export._support import XLSX_MIME, parse_product_ids, safe_disposition
+from routers.export._support import XLSM_MIME, export_mime, parse_product_ids, safe_disposition
 from services import export_quota
 from services.export_builder import build_rows, build_upload_file
 from services.export_validator import has_errors, validate_product
@@ -61,7 +61,8 @@ async def export_template(
         output.seek(0)
         return StreamingResponse(
             output,
-            media_type=XLSX_MIME,
+            # Коммит 10.1: .xlsm отдаётся с macroEnabled-типом — раньше XLSX_MIME
+            media_type=XLSM_MIME,
             headers={"Content-Disposition": safe_disposition("uzum_official_template.xlsm")},
         )
 
@@ -88,7 +89,7 @@ async def export_template(
         filename = f"template_{platform}.xlsx"
         return StreamingResponse(
             output,
-            media_type=XLSX_MIME,
+            media_type=export_mime(filename),
             headers={"Content-Disposition": safe_disposition(filename)},
         )
 
@@ -127,7 +128,7 @@ async def export_template(
     filename = f"template_{platform}.xlsx"
     return StreamingResponse(
         output,
-        media_type=XLSX_MIME,
+        media_type=export_mime(filename),
         headers={"Content-Disposition": safe_disposition(filename)},
     )
 
@@ -206,7 +207,8 @@ async def export_for_platform(
 
     return StreamingResponse(
         output,
-        media_type=XLSX_MIME,
+        # Коммит 10.1: MIME по фактическому формату (uzum → .xlsm macroEnabled)
+        media_type=export_mime(filename),
         headers={"Content-Disposition": safe_disposition(filename)},
     )
 
@@ -265,6 +267,6 @@ async def export_migration_report(
     filename = f"migration_report_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
     return StreamingResponse(
         output,
-        media_type=XLSX_MIME,
+        media_type=export_mime(filename),
         headers={"Content-Disposition": safe_disposition(filename)},
     )

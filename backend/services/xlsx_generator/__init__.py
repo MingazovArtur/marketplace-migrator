@@ -69,25 +69,31 @@ def generate_export(products: list, specs_by_category: dict, platform: str):
 
     # Uzum Market (Коммит 10): официальный .xlsm-шаблон — один файл = одна
     # категория (требование шаблона), поэтому группируем по категориям и
-    # собираем каждую группу в отдельный .xlsm (несколько категорий → ZIP).
+    # собираем каждую группу в отдельный файл (несколько категорий → ZIP).
+    # Коммит 10.1: расширение следует ФАКТИЧЕСКОМУ формату — эталон на месте
+    # → .xlsm с VBA; эталон недоступен → fallback-книга без макросов, это
+    # честный .xlsx (MIME отдачи строится по тому же правилу, export_mime).
     if platform == "uzum":
+        from services.xlsx_generator.uzum import UZUM_TEMPLATE_PATH
+
         groups = {}
         for p in products:
             cat = p.get("mapped_category") or p.get("category") or ""
             groups.setdefault(cat, []).append(p)
 
+        ext = ".xlsm" if UZUM_TEMPLATE_PATH.is_file() else ".xlsx"
         files = []
         for cat, prods in groups.items():
             slug = _slug(cat or "no_category")
             files.append((f"uzum_{slug}", build_uzum_workbook(prods)))
 
         if len(files) == 1:
-            return files[0][1], f"{files[0][0]}.xlsm"
+            return files[0][1], f"{files[0][0]}{ext}"
 
         zipbuf = io.BytesIO()
         with zipfile.ZipFile(zipbuf, "w", zipfile.ZIP_DEFLATED) as z:
             for name, data in files:
-                z.writestr(f"{name}.xlsm", data)
+                z.writestr(f"{name}{ext}", data)
         return zipbuf.getvalue(), f"uzum_export_{len(files)}_categories.zip"
 
     groups = {}

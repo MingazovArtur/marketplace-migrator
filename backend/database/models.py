@@ -454,16 +454,20 @@ class ProductEvent(Base):
 
 
 class ExportQuotaUsage(Base):
-    """Агрегат бесплатного лимита выгрузок: (user_id, month) → sku_count.
+    """Агрегат бесплатного лимита выгрузок: (user_id, month, platform) → sku_count.
 
     Коммит 10 (Uzum): счётчик уникальных SKU, списанных за календарный
     месяц (ключ 'YYYY-MM', UTC). Дедуп пар (товар, площадка) — в
     ExportQuotaItem; эта таблица — быстрое чтение «сколько уже израсходовано».
-    Коммит 11 (Kaspi) сделает измерение пер-площадочным (platform-колонка).
+    Коммит 10.1: платформа — измерение агрегата (usage per platform), как
+    предписывал реестр схемы квоты; Коммит 11 (Kaspi) добавляет лимит одной
+    строкой в PLATFORM_LIMITS без новых миграций.
     """
 
     __tablename__ = "export_quota_usage"
-    __table_args__ = (UniqueConstraint("user_id", "month", name="uq_export_quota_usage"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "month", "platform", name="uq_export_quota_usage"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(
@@ -471,6 +475,8 @@ class ExportQuotaUsage(Base):
     )
     # 'YYYY-MM' — календарный месяц действия лимита
     month = Column(String(7), nullable=False, index=True)
+    # площадка агрегата ('uzum'; Коммит 11 добавит 'kaspi')
+    platform = Column(String(20), nullable=False, default="uzum", index=True)
     sku_count = Column(Integer, nullable=False, default=0)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 

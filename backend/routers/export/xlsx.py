@@ -30,8 +30,8 @@ from routers.export._queries import (
     product_to_dict,
 )
 from routers.export._support import (
-    XLSX_MIME,
     assert_export_task_owner,
+    export_mime,
     parse_product_ids,
     register_export_task_owner,
     safe_disposition,
@@ -124,7 +124,8 @@ async def export_xlsx_v2(
         duration_ms=int((time.perf_counter() - t0) * 1000),
     )
 
-    media = "application/zip" if filename.endswith(".zip") else XLSX_MIME
+    # Коммит 10.1: MIME по фактическому формату файла (uzum .xlsm → macroEnabled)
+    media = export_mime(filename)
 
     # ✅ v4: пометить выгруженные товары (для последующих «только изменённые»)
     await mark_exported(db, [p["id"] for p in product_dicts], platform)
@@ -216,7 +217,7 @@ async def download_export_task_file(
     if not file_path or not Path(file_path).is_file():
         raise HTTPException(status_code=404, detail="Сгенерированный файл не найден или уже скачан")
 
-    media = "application/zip" if filename.endswith(".zip") else XLSX_MIME
+    media = export_mime(filename)
     return FileResponse(
         path=file_path,
         media_type=media,

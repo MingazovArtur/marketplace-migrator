@@ -141,3 +141,68 @@ def test_migration_chain_intact():
     assert 'revision = "f5a6b7c8d9e0"' in src
     assert 'down_revision = "c2d3e4f5a6b7"' in src
     assert "uq_export_quota_item" in src  # UNIQUE — защита дедупа от гонок
+
+
+# ---------------- Коммит 10.1: платформа — измерение агрегата ----------------
+
+
+def test_usage_aggregate_is_per_platform(quota_db, monkeypatch):
+    """Коммит 10.1: usage агрегат (user, month, platform) — списания разных
+    площадок не смешиваются (Коммит 11 включит kaspi без миграций)."""
+    # симулируем вторую квотируемую площадку (как сделает Коммит 11)
+    monkeypatch.setattr(quota, "platform_limit", lambda p: 50 if p in ("uzum", "kaspi") else None)
+
+    quota.consume_quota(1, "uzum", _products(30))
+    quota.consume_quota(1, "kaspi", _products(20))
+
+    assert quota.get_quota_usage(1, "uzum")["used"] == 30
+    assert quota.get_quota_usage(1, "kaspi")["used"] == 20
+
+    # лимит uzum исчерпан независимо от kaspi
+    with pytest.raises(quota.QuotaExceededError):
+        quota.check_quota(1, "uzum", _products(21, first_id=1000))
+    # а kaspi ещё есть запас
+    quota.check_quota(1, "kaspi", _products(30, first_id=2000))
+
+
+def test_items_dedup_is_per_platform_pair(quota_db, monkeypatch):
+    """Дедуп — пара (товар, площадка): тот же товар на другой площадке
+    в том же месяце списывается отдельно."""
+    monkeypatch.setattr(quota, "platform_limit", lambda p: 50 if p in ("uzum", "kaspi") else None)
+
+    products = _products(10)
+    assert quota.consume_quota(1, "uzum", products) == 10
+    # тот же набор на kaspi — это НОВЫЕ пары, списываются
+    assert quota.consume_quota(1, "kaspi", products) == 10
+    # повтор на той же площадке — бесплатно
+    assert quota.consume_quota(1, "kaspi", products) == 0
+
+
+def test_usage_table_schema_has_platform():
+    """Модель и миграция несут platform в usage-агрегате (реестр схемы)."""
+    from database.models import ExportQuotaUsage
+
+    cols = {c.name for c in ExportQuotaUsage.__table__.columns}
+    assert "platform" in cols
+    uq = next(
+        c
+        for c in ExportQuotaUsage.__table__.constraints
+        if c.__class__.__name__ == "UniqueConstraint"
+    )
+    assert [c.name for c in uq.columns] == ["user_id", "month", "platform"]
+
+
+def test_platform_migration_chain():
+    """Миграция 10.1 встраивается после f5a6b7c8d9e0 (голова цепочки)."""
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parent.parent
+        / "alembic"
+        / "versions"
+        / "a0b1c2d3e4f5_export_quota_usage_platform.py"
+    )
+    src = migration.read_text(encoding="utf-8")
+    assert 'revision = "a0b1c2d3e4f5"' in src
+    assert 'down_revision = "f5a6b7c8d9e0"' in src
+    assert 'server_default="uzum"' in src  # существующие строки → uzum
