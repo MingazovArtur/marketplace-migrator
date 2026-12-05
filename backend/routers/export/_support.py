@@ -35,7 +35,8 @@ EXPORT_TASK_TTL_SEC = 24 * 3600  # ключ живёт столько же, ск
 def register_export_task_owner(task_id: str, user_id: int) -> None:
     """Привязка задачи к владельцу (вызывается сразу после apply_async)."""
     try:
-        _redis.setex(f"export_task_owner:{task_id}", EXPORT_TASK_TTL_SEC, str(user_id))
+        # R43: setex deprecated в redis-py — используем set(ex=...)
+        _redis.set(f"export_task_owner:{task_id}", str(user_id), ex=EXPORT_TASK_TTL_SEC)
     except Exception as e:
         # Не критично: fallback-проверка по user_id в результате задачи
         logger.warning(f"Не удалось записать владельца задачи {task_id}: {e}")

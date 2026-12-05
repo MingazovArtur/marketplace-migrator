@@ -349,7 +349,8 @@ def _set_reset_flag() -> None:
     try:
         client = _redis()
         if client:
-            client.setex(_RESET_KEY, _RESET_TTL, utcnow().isoformat())
+            # R43: setex deprecated в redis-py — используем set(ex=...)
+            client.set(_RESET_KEY, utcnow().isoformat(), ex=_RESET_TTL)
     except Exception as e:
         logger.warning(f"demo: не удалось поставить флаг сброса ({e})")
 

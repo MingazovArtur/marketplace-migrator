@@ -61,7 +61,8 @@ def register(
     }
     try:
         pipe = redis_client.pipeline()
-        pipe.setex(_task_key(task_id), TASK_TTL, _dump(info))
+        # R43: setex deprecated в redis-py — set(ex=...)
+        pipe.set(_task_key(task_id), _dump(info), ex=TASK_TTL)
         pipe.sadd(ACTIVE_KEY, str(task_id))
         pipe.execute()
     except Exception as e:
@@ -98,7 +99,8 @@ def set_running(task_id, platform: str = None, user_id: int = None, username: st
             info["username"] = username
 
         pipe = redis_client.pipeline()
-        pipe.setex(key, TASK_TTL, _dump(info))
+        # R43: setex deprecated в redis-py — set(ex=...)
+        pipe.set(key, _dump(info), ex=TASK_TTL)
         pipe.sadd(ACTIVE_KEY, str(task_id))
         pipe.execute()
     except Exception as e:
@@ -145,7 +147,8 @@ def finish(
             }
         )
         pipe = redis_client.pipeline()
-        pipe.setex(key, TASK_TTL, _dump(info))
+        # R43: setex deprecated в redis-py — set(ex=...)
+        pipe.set(key, _dump(info), ex=TASK_TTL)
         pipe.srem(ACTIVE_KEY, str(task_id))
         pipe.lpush(HISTORY_KEY, _dump(info))
         pipe.ltrim(HISTORY_KEY, 0, HISTORY_LEN - 1)
@@ -182,7 +185,8 @@ def sync_done_keys(task_id, done_keys) -> None:
         if info is None or info.get("state") == "done":
             return
         info["done_keys"] = [str(k) for k in done_keys]
-        redis_client.setex(_task_key(task_id), TASK_TTL, _dump(info))
+        # R43: setex deprecated в redis-py — set(ex=...)
+        redis_client.set(_task_key(task_id), _dump(info), ex=TASK_TTL)
     except Exception as e:
         logger.warning(f"specs_monitor.sync_done_keys({task_id}) не выполнен: {e}")
 

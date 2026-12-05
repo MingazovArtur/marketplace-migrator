@@ -52,8 +52,9 @@ JWT_BLACKLIST_PREFIX = "jwt_blacklist:"
 
 def revoke_token(jti: str, ttl_seconds: int) -> None:
     """Отозвать токен по jti на остаток времени его жизни."""
+    # R43: setex deprecated в redis-py — используем set(ex=...)
     if jti and ttl_seconds > 0:
-        _redis_client.setex(f"{JWT_BLACKLIST_PREFIX}{jti}", int(ttl_seconds), "revoked")
+        _redis_client.set(f"{JWT_BLACKLIST_PREFIX}{jti}", "revoked", ex=int(ttl_seconds))
 
 
 def is_token_revoked(jti: str | None) -> bool:
@@ -144,7 +145,8 @@ def is_banned(identifier: str) -> bool:
 
 def ban_identifier(identifier: str, duration_seconds: int, reason: str):
     """Забанить идентификатор на указанное время."""
-    _redis_client.setex(f"ban:{identifier}", duration_seconds, reason)
+    # R43: setex deprecated в redis-py — используем set(ex=...)
+    _redis_client.set(f"ban:{identifier}", reason, ex=duration_seconds)
     logger.warning(f"🚫 Бан: {identifier} на {duration_seconds}с — {reason}")
 
 

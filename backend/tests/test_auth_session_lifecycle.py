@@ -294,8 +294,9 @@ class _FakeRedis:
         self.calls = {"script": script, "key": key, "ttl": ttl}
         return 2
 
-    def setex(self, key, ttl, value):
-        self.calls = {"key": key, "ttl": ttl, "value": value}
+    def set(self, key, value, ex=None):
+        # R43: production перешёл с deprecated setex на set(ex=...)
+        self.calls = {"key": key, "ttl": ex, "value": value}
 
     def exists(self, key):
         self.calls = {"key": key}

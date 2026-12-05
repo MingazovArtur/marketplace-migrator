@@ -1,7 +1,10 @@
 """Тесты реестра загрузок спеков (пакет services/specs_monitor/) — без Redis.
 
 FakeRedis эмулирует только те команды, которые использует specs_monitor:
-pipeline(setex/sadd/srem/lpush/ltrim/expire/execute), get, smembers, mget, lrange.
+pipeline(set/sadd/srem/lpush/ltrim/expire/execute), get, smembers, mget, lrange.
+
+R43: production-код перешёл с deprecated setex на set(ex=...) — фейк
+повторяет сигнатуру настоящего redis-py (set(key, value, ex=None)).
 
 После разбиения на пакет (Р9) redis_client импортирован отдельно в
 _lifecycle/_pause/_queries — клиент подменяем в этих модулях (helper
@@ -20,8 +23,8 @@ class FakePipeline:
         self.r = r
         self.ops = []
 
-    def setex(self, key, ttl, val):
-        self.ops.append(("setex", key, val))
+    def set(self, key, val, ex=None):
+        self.ops.append(("set", key, val))
         return self
 
     def sadd(self, key, *vals):
@@ -47,7 +50,7 @@ class FakePipeline:
     def execute(self):
         for op in self.ops:
             kind, key = op[0], op[1]
-            if kind == "setex":
+            if kind == "set":
                 self.r.data[key] = op[2]
             elif kind == "sadd":
                 self.r.sets.setdefault(key, set()).update(op[2])
@@ -74,7 +77,7 @@ class FakeRedis:
     def get(self, key):
         return self.data.get(key)
 
-    def setex(self, key, ttl, val):
+    def set(self, key, val, ex=None):
         self.data[key] = val
         return self
 

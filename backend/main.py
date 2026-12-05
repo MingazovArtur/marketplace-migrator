@@ -7,7 +7,6 @@
 
 import asyncio
 import logging
-from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, status
@@ -17,7 +16,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from core.config import settings
+from core.config import ensure_data_dirs, settings
 from core.error_handler import register_exception_handlers, set_cors_origins
 from core.logging_config import configure_logging, request_id_var
 from core.platforms import PLATFORM_CONFIG, Platform
@@ -301,8 +300,22 @@ app.include_router(public.router)  # публичный превью-конту�
 # ============================================================
 # Статика: раздача скачанных фото
 # ============================================================
-MEDIA_DIR = Path(__file__).parent / "media"
-MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+# R43: каталоги данных создаёт стартующий процесс (а не import-момент
+# core/config.py — из-за него one-shot сервис migrate падал на Linux
+# с root-owned bind-mount ./backend). Здесь — fail-fast с инструкцией:
+# если каталоги не создаются, лучше упасть на старте с понятным
+# сообщением, чем отдавать сырые 500 на каждом запросе к ФС.
+try:
+    ensure_data_dirs()
+except OSError as e:
+    raise RuntimeError(
+        f"Не удалось создать каталоги данных ({e}). Контейнер работает от "
+        "non-root пользователя app (R29), а каталог не доступен для записи. "
+        "Перезапустите стек: docker compose up -d — стартовый сервис volumes_fix "
+        "исправит права (bind-mount ./backend и volume'ы media/ozon_templates). "
+        "Ручное лечение: docker compose run --rm -u 0 backend "
+        "chown -R app:app /app/photos /app/data /app/media /app/templates/ozon"
+    ) from e
 # /media раздаёт routers/media.py с авторизацией (владелец/админ),
 # а nginx проксирует /media на backend (см. deploy/nginx/conf.d)
 

@@ -66,15 +66,28 @@ services:
   # файлы — запись эталонного шаблона падала PermissionError (500). Сервис
   # стартует от root, делает chown только файлам НЕ пользователя app (после
   # первого запуска — чистый scan без единого chown) и завершается.
+  #
+  # R43: тот же класс бага на bind-mount. Сервис migrate падал на
+  # `mkdir /app/photos` в import-моменте core/config.py: на Linux-сервере
+  # каталог ./backend принадлежит root (checkout делался root'ом), а
+  # контейнеры с R29 работают от app (локально Docker Desktop права
+  # bind-mount не энфорсит — поэтому «в проде падает, локально нет»).
+  # mkdir из конфига убран (R43), но данные каталоги (photos/data) живут
+  # в bind-mount — их тоже создаёт этот сервис с владельцем app.
   volumes_fix:
     image: marketplace_backend:latest
     pull_policy: never
     container_name: marketplace_volumes_fix
     user: "0:0"
+    # ./backend:/app — ПЕРВЫМ: named volume'ы (media, ozon_templates)
+    # монтируются поверх и затеняют хостовые подкаталоги, как у backend.
     command: >
-      sh -c 'find /app/media /app/templates/ozon ! -user app -exec chown app:app {} +
-      && echo "volumes_fix: права на media/ozon_templates проверены"'
+      sh -c 'mkdir -p /app/photos /app/data
+      && chown app:app /app/photos /app/data
+      && find /app/media /app/templates/ozon ! -user app -exec chown app:app {} +
+      && echo "volumes_fix: права проверены (photos/data в bind-mount + volume media/ozon_templates)"'
     volumes:
+      - ./backend:/app
       - media:/app/media
       - ozon_templates:/app/templates/ozon
     restart: "no"

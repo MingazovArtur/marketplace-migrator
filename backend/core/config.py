@@ -229,10 +229,27 @@ def get_settings() -> Settings:
 
 settings = get_settings()
 
-# Директории создаём при старте
-settings.photos_dir.mkdir(parents=True, exist_ok=True)
-settings.media_dir.mkdir(parents=True, exist_ok=True)
-settings.data_dir.mkdir(parents=True, exist_ok=True)
+
+def ensure_data_dirs() -> None:
+    """Создать каталоги данных (photos/media/data) к старту приложения.
+
+    R43: раньше mkdir выполнялся на уровне МОДУЛЯ core.config — то есть при
+    любом импорте, включая alembic/env.py в one-shot сервисе migrate.
+    На Linux-стенде с docker-compose.yml (bind-mount ./backend:/app,
+    каталог на хосте принадлежит root) контейнер после R29 работает от
+    non-root `app` → `mkdir /app/photos` падал PermissionError: [Errno 13],
+    миграции не накатывались, backend ждал service_completed_successfully
+    и весь стек не поднимался (локально на Docker Desktop bind-mount не
+    энфорсит Unix-права, поэтому баг воспроизводился только на сервере).
+
+    Теперь: импорт конфига свободен от побочных эффектов (ФС не трогаем —
+    alembic для миграций каталоги вообще не нужны), а каталоги создаёт
+    стартующий процесс приложения (main.py). Права на bind-mount готовит
+    стартовый сервис volumes_fix (docker-compose.yml, R43).
+    """
+    for d in (settings.photos_dir, settings.media_dir, settings.data_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
 
 # --- Обратная совместимость ---
 BASE_DIR = settings.BASE_DIR

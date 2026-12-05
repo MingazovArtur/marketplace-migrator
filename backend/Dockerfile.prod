@@ -19,7 +19,9 @@ RUN pip install --no-cache-dir --default-timeout=100 --retries 10 -r requirement
 
 COPY . .
 
-RUN useradd -m app && mkdir -p /app/media && chown -R app:app /app
+# R43: photos/data предсозданы (mkdir в core/config.py больше не выполняется
+# на уровне модуля — образ самодостаточен для одиночного `docker run`).
+RUN useradd -m app && mkdir -p /app/media /app/templates/ozon /app/photos /app/data && chown -R app:app /app
 USER app
 
 EXPOSE 8000

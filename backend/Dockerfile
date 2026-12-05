@@ -20,7 +20,10 @@ COPY . .
 # celery-воркера) больше не стартуют от root (celery 5.7 печатает
 # SecurityWarning: superuser privileges). Volume media/ozon_templates,
 # созданные до этого раунда от root, нужно пересоздать: см. README-round29
-RUN useradd -m app && mkdir -p /app/media /app/templates/ozon && chown -R app:app /app
+# R43: photos/data тоже предсозданы — образ должен быть самодостаточен
+# для `docker run` без bind-mount (mkdir в core/config.py больше не
+# выполняется на уровне модуля).
+RUN useradd -m app && mkdir -p /app/media /app/templates/ozon /app/photos /app/data && chown -R app:app /app
 USER app
 
 EXPOSE 8000

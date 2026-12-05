@@ -917,7 +917,7 @@ preview_view, gate_click, register_from_public — клиентские beacon
   URL статических страниц. SPA-роуты /privacy /terms /help остаются как
   dev-фолбэк (vite fallback) и noindex-копия под /app/….
 
-## 13. volumes_fix: права на volume после R29 (R42)
+## 13. volumes_fix: права на volume'ах и bind-mount после R29 (R42–R43)
 
 Причина: контейнеры non-root (R29), а volume'ы `media`/`ozon_templates`,
 созданные ДО перехода, хранят root-owned файлы — запись эталона падала
@@ -932,6 +932,37 @@ preview_view, gate_click, register_from_public — клиентские beacon
    запись/удаление эталона: OSError → 503 TEMPLATE_STORAGE_UNAVAILABLE с
    инструкцией (регресс-тесты в test_template_filler_split.py).
 
+### R43: тот же класс бага на bind-mount ./backend (падение migrate)
+
+05.12 прод не поднялся: one-shot сервис migrate падал на
+`PermissionError: [Errno 13] Permission denied: '/app/photos'` —
+`core/config.py` делал `mkdir` каталогов данных на уровне МОДУЛЯ, т.е.
+при любом импорте, включая alembic/env.py. На Linux-сервере bind-mount
+`./backend:/app` принадлежит root (checkout делался root'ом), контейнер
+после R29 работает от `app` → mkdir запрещён. Локально на Docker Desktop
+(Windows/macOS) права bind-mount не энфорсятся — «в проде падает,
+локально нет». Три слоя фикса:
+
+1. **Импорт конфига без побочных эффектов** — mkdir убран из модуля
+   `core/config.py` в `ensure_data_dirs()`; её вызывает main.py при
+   старте приложения (fail-fast: OSError → RuntimeError с инструкцией).
+   Alembic каталоги не нужны вовсе. Регресс-тесты — tests/test_config_dirs.py
+   (импорт в subprocess с недоступным BASE_DIR не падает и не создаёт каталогов).
+2. **volumes_fix готовит и bind-mount** — сервис дополнительно монтирует
+   `./backend:/app` и создаёт `/app/photos`, `/app/data` владельцем app
+   (named volume'ы media/ozon_templates монтируются поверх, как у backend).
+3. **Образы самодостаточны** — Dockerfile и Dockerfile.prod предсоздают
+   media/templates/ozon/photos/data с владельцем app (для `docker run`
+   без компоуза и для первичной инициализации named volume'ов).
+
 Разовое лечение живого стенда без пересборки:
 `docker compose run --rm -u 0 backend chown -R app:app /app/templates/ozon /app/media`
 (или просто `docker compose up -d` — volumes_fix сделает сам).
+
+### R43: setex → set(ex=...) по всему коду
+
+redis-py deprecate'ит `setex`; DeprecationWarning'и замусоривали вывод
+pytest. Заменены все собственные вызовы (rate_limit, cache_service,
+specs_monitor, public_preview, demo_data, export/_support); тестовые
+фейки повторяют сигнатуру настоящего клиента, фейк публичного контура
+наменно НЕ имеет метода setex — обращение к deprecated-API роняет тест.

@@ -44,7 +44,8 @@ def set(key: str, value: Any, ttl: int = 3600) -> bool:
     if not redis_client:
         return False
     try:
-        redis_client.setex(key, ttl, json.dumps(value, ensure_ascii=False))
+        # R43: setex deprecated в redis-py — используем set(ex=...)
+        redis_client.set(key, json.dumps(value, ensure_ascii=False), ex=ttl)
         return True
     except Exception as e:
         logger.warning(f"Ошибка записи в кэш {key}: {e}")

@@ -35,8 +35,9 @@ def request_pause(task_id) -> bool:
             return False
         info["pause_requested"] = True
         pipe = redis_client.pipeline()
-        pipe.setex(key, TASK_TTL, _dump(info))
-        pipe.setex(_pause_key(task_id), PAUSE_TTL, "1")
+        # R43: setex deprecated в redis-py — set(ex=...)
+        pipe.set(key, _dump(info), ex=TASK_TTL)
+        pipe.set(_pause_key(task_id), "1", ex=PAUSE_TTL)
         pipe.execute()
         return True
     except Exception as e:
@@ -70,7 +71,8 @@ def mark_resumed(old_task_id, new_task_id) -> None:
     if not redis_client or not old_task_id:
         return
     try:
-        redis_client.setex(_resumed_key(old_task_id), RESUMED_TTL, str(new_task_id))
+        # R43: setex deprecated в redis-py — set(ex=...)
+        redis_client.set(_resumed_key(old_task_id), str(new_task_id), ex=RESUMED_TTL)
     except Exception as e:
         logger.warning(f"specs_monitor.mark_resumed({old_task_id}) не выполнен: {e}")
 

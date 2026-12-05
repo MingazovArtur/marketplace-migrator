@@ -36,12 +36,15 @@ SAMPLES = Path(__file__).resolve().parent.parent.parent / "static" / "samples"
 
 
 class FakeRedis:
-    """Минимальный redis-клиент: setex/set(keepttl)/get/exists/ttl/
+    """Минимальный redis-клиент: set(ex/keepttl)/get/exists/ttl/
     register_script (счётчики INCR+EXPIRE и claim-CAS — ревью M1).
 
     TTL настоящий (time.time()) — проверяются и истечение сессий (410),
     и суточные счётчики загрузок. Все операции под lock: тест
     параллельного claim гоняет два потока через один фейк.
+
+    R43: метода setex НЕТ намеренно — весь production-код перешёл на
+    set(ex=...); обращение к deprecated-API уронит тест (сторож).
     """
 
     def __init__(self):
@@ -57,10 +60,6 @@ class FakeRedis:
             self._store.pop(key, None)
             return None
         return entry
-
-    def setex(self, key, ttl, value):
-        with self._lock:
-            self._store[key] = (time.time() + ttl, value)
 
     def set(self, key, value, ex=None, keepttl=False):
         with self._lock:

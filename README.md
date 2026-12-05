@@ -29,8 +29,10 @@ docker compose up --build   # API: localhost:8000 (swagger: /docs), фронт: 
 Обязательный минимум в `.env` (compose без них не стартует — fail-fast,
 дефолтных паролей с R35 нет): `POSTGRES_PASSWORD` (пароль БД, тот же —
 в `DATABASE_URL`) и `SECRET_KEY`/`JWT_SECRET`. Миграции БД выполняет
-отдельный one-shot сервис `migrate` (см. docker-compose.yml), приложения
-стартуют только после его успешного завершения.
+отдельный one-shot сервис `migrate`, права на volume'ы и каталоги данных
+(bind-mount `./backend`) готовит one-shot сервис `volumes_fix` — оба
+стартуют при `docker compose up` до приложений (см. docker-compose.yml
+и docs/engineering.md §13).
 
 Прод-конфигурация (nginx, 8 сервисов, HTTPS): [docker-compose.prod.yml](docker-compose.prod.yml)
 + [deploy/](deploy/) (nginx-конфиги, HTTPS одной командой, бэкапы БД).

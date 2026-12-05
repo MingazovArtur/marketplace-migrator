@@ -235,11 +235,12 @@ def _ttl_seconds() -> int:
 
 
 def store_session(token: str, data: dict) -> None:
+    # R43: setex deprecated в redis-py — используем set(ex=...)
     _redis_call(
-        redis_client.setex,
+        redis_client.set,
         _session_key(token),
-        _ttl_seconds(),
         json.dumps(data, ensure_ascii=False),
+        ex=_ttl_seconds(),
     )
 
 
