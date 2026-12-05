@@ -12,6 +12,7 @@ from services.xlsx_generator.common import (
     _unique_articles,
 )
 from services.xlsx_generator.ozon import _cell_value
+from services.xlsx_safe import safe_cell
 
 
 def build_simple_workbook(platform: str, products: list, spec: dict | None) -> Workbook:
@@ -109,7 +110,8 @@ def build_simple_workbook(platform: str, products: list, spec: dict | None) -> W
             value = _cell_value(product, col, attr_map, row_num=r - 1)
             if value is None or value == "":
                 continue
-            ws.cell(row=r, column=idx, value=value)
+            # F1 (R44): guard от formula-injection (=HYPERLINK и т.п. в названии)
+            safe_cell(ws, r, idx, value)
 
     return wb
 

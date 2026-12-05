@@ -4,6 +4,7 @@ import re
 
 from openpyxl import Workbook
 
+from services.xlsx_safe import safe_cell
 from services.xlsx_generator.columns import BRAND_NAMES, DICT_LIMIT, G_ATTRS, G_UNION, G_VARIANT
 
 
@@ -69,7 +70,8 @@ def _fill_dict_sheet(wb: Workbook, title: str, values: list) -> int:
     ws = wb[title]
     n = 0
     for row, v in enumerate(values[:DICT_LIMIT], start=1):
-        ws.cell(row=row, column=1, value=str(v))
+        # F1 (R44): значения справочников тоже могут начинаться с «=» — guard
+        safe_cell(ws, row=row, column=1, value=str(v))
         n = row
     ws.sheet_state = "hidden"
     return n

@@ -2,7 +2,15 @@
 
 Запуск (в контейнере backend):
 
-    docker compose exec backend python scripts/set_password.py <username|email> <новый_пароль>
+    docker compose exec backend python scripts/set_password.py <username|email>
+
+Пароль скрипт спросит скрыто (getpass — не попадает в историю shell и
+`ps axuw`, R44/F5: раньше принимался вторым аргументом argv и был виден
+в списке процессов и history весь срок жизни команды). Для неинтерактивных
+скриптов — флаг --stdin:
+
+    echo 'новый-пароль' | docker compose exec -T backend \
+        python scripts/set_password.py admin --stdin
 
 Ищет пользователя по username ИЛИ email, ставит новый bcrypt-хэш и
 инкрементирует users.token_version — все ранее выданные access-токены
@@ -15,6 +23,7 @@ create_admin.py не подходит для смены: он отказывае
 username уже занят.
 """
 
+import getpass
 import os
 import sys
 
@@ -26,6 +35,37 @@ from sqlalchemy import or_
 from core.auth import get_password_hash
 from database.models import User
 from database.session import SessionLocal
+
+
+def _read_password() -> str:
+    """R44 (F5): пароль — только getpass (tty) или stdin (pipe), не argv.
+
+    argv виден в `ps axuw` и history весь срок жизни процесса.
+    """
+    if "--stdin" in sys.argv:
+        line = sys.stdin.readline()
+        if not line.strip():
+            print("❌ --stdin: пароль не получен (пустой ввод)")
+            sys.exit(1)
+        return line.rstrip("\n")
+
+    if not sys.stdin.isatty():
+        print(
+            "❌ Неинтерактивный запуск без --stdin запрещён.\n"
+            "   Либо запустите с tty (getpass-ввод), либо передайте пароль пайпом:\n"
+            "   echo 'пароль' | python scripts/set_password.py <login> --stdin"
+        )
+        sys.exit(1)
+
+    pwd = getpass.getpass("Новый пароль: ")
+    pwd2 = getpass.getpass("Ещё раз: ")
+    if pwd != pwd2:
+        print("❌ Пароли не совпадают")
+        sys.exit(1)
+    if not pwd:
+        print("❌ Пустой пароль")
+        sys.exit(1)
+    return pwd
 
 
 def set_password(login: str, new_password: str) -> bool:
@@ -43,7 +83,7 @@ def set_password(login: str, new_password: str) -> bool:
         user.token_version = (user.token_version or 0) + 1
         db.commit()
 
-        print("✅ Пароль обновлён")
+        print("✅ Пароль обновлен")
         print(f"   Username: {user.username}")
         print(f"   Email: {user.email}")
         print("   Прежние сессии отозваны (token_version +1)")
@@ -58,9 +98,12 @@ def set_password(login: str, new_password: str) -> bool:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        print("Использование: python set_password.py <username|email> <новый_пароль>")
-        print("Пример: python set_password.py admin новый-пароль-123")
+    args = [a for a in sys.argv[1:] if a != "--stdin"]
+    if len(args) != 1 or "-h" in args or "--help" in args:
+        print("Использование: python set_password.py <username|email> [--stdin]")
+        print("  пароль спросит скрытый ввод (getpass); --stdin — прочитать из пайпа")
+        print("Пример: python set_password.py admin")
+        print("  echo 'новый-пароль' | python set_password.py admin --stdin")
         sys.exit(1)
 
-    sys.exit(0 if set_password(sys.argv[1], sys.argv[2]) else 1)
+    sys.exit(0 if set_password(args[0], _read_password()) else 1)

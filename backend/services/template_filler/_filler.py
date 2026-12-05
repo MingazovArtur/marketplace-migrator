@@ -18,6 +18,7 @@ from services.template_filler._values import (
     _expand_products_for_platform,
     _row_values,
 )
+from services.xlsx_safe import safe_cell
 
 logger = logging.getLogger(__name__)
 
@@ -135,13 +136,14 @@ def fill_official_template(
                     val = int(num) if num == int(num) else num
                 except (TypeError, ValueError):
                     pass
-            ws.cell(row=r, column=col, value=val)
+            # F1 (R44): guard от formula-injection (=HYPERLINK и т.п. в названии)
+            safe_cell(ws, r, col, val)
 
         # Заполняем значения произвольных характеристик продавца в шаблоне AliExpress
         for col_idx, _orig_name, norm_key in ae_custom_attr_names:
             cval = values.get(norm_key)
             if cval not in (None, ""):
-                ws.cell(row=r, column=col_idx, value=str(cval))
+                safe_cell(ws, r, col_idx, value=str(cval))
 
     buf = io.BytesIO()
     wb.save(buf)

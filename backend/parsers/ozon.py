@@ -9,6 +9,7 @@ import logging
 import openpyxl
 
 from .base import BaseFileParser, ParseResult
+from .tables import MAX_TABLE_ROWS, open_safe_workbook
 from .utils import (
     clean_okpd,
     clean_value,
@@ -38,7 +39,10 @@ class OzonFileParser(BaseFileParser):
             raise ValueError("Для Ozon поддерживается только формат XLSX")
 
         try:
-            wb = openpyxl.load_workbook(io.BytesIO(file_content), data_only=True)
+            # R44 (F2): бомба-чек + read_only (см. parsers/tables.open_safe_workbook)
+            wb = open_safe_workbook(file_content)
+        except ValueError:
+            raise
         except Exception as e:
             raise ValueError(f"Не удалось открыть XLSX файл: {e}") from e
 
@@ -96,9 +100,16 @@ class OzonFileParser(BaseFileParser):
         errors = []
 
         # 3. Чтение данных
+        rows_seen = 0  # R44 (F2): ранний стоп — не читаем лист дальше лимита
         for row_idx, row in enumerate(
             ws.iter_rows(min_row=header_row_idx + 1, values_only=True), start=header_row_idx + 1
         ):
+            rows_seen += 1
+            if rows_seen > MAX_TABLE_ROWS:
+                raise ValueError(
+                    f"На листе больше {MAX_TABLE_ROWS} строк — превышен лимит "
+                    f"{MAX_TABLE_ROWS}. Разделите файл на части"
+                )
             row_text = " ".join(str(cell).lower() for cell in row if cell is not None)
 
             if is_service_row(row_text) or not any(cell for cell in row):

@@ -20,6 +20,7 @@ pandas, на которое опираются парсеры:
 
 import csv
 import io
+import zipfile
 
 from openpyxl import load_workbook
 
@@ -28,6 +29,18 @@ from openpyxl import load_workbook
 # затем обходил целиком. 50 000 — с запасом над реальными прайсами;
 # превышение — внятная ошибка вместо многосекундной раскладки в RAM.
 MAX_TABLE_ROWS = 50_000
+
+# R44 (F2 ревью): потолок НЕСЖАТОГО объёма XLSX. XLSX — это zip: архив в 5 МБ
+# (лимит публичного демо) при степени сжатия DEFLATE ~1000:1 разворачивается
+# в гигабайты XML, которые openpyxl раскладывал в память ДО проверки лимита
+# строк (замер на тестовой бомбе 4.5 МБ → 622 МБ XML → пик RSS 1.65 ГБ при
+# mem_limit бэкенда 1536m — один анонимный запрос укладывал прод).
+#
+# Легитимный потолок: 50 000 строк × ~100 колонок × ~50 байт XML ≈ 250 МБ +
+# справочники — 512 МБ отсекает бомбы, не задевая реальные файлы.
+# Проверка — по ЗАЯВЛЕННЫМ размерам записей zip-централа (file_size), без
+# распаковки содержимого: бомба отсеивается до передачи байтов в openpyxl.
+MAX_XLSX_UNCOMPRESSED_MB = 512
 
 
 def _mangle_columns(columns: list) -> list:
@@ -153,13 +166,13 @@ def read_csv_table(content: bytes, max_rows: int | None = MAX_TABLE_ROWS) -> Tab
         if not record:  # полностью пустая строка — как skip_blank_lines
             continue
         rows.append([f if f != "" else None for f in record])
-
-    # R30 (С-2): потолок строк — до построения прямоугольника и шапки
-    if max_rows is not None and len(rows) > max_rows:
-        raise ValueError(
-            f"В файле {len(rows)} строк — превышен лимит {max_rows}. "
-            "Разделите файл на части"
-        )
+        # R44 (F2) + R30 (С-2): потолок проверяется НА МЕСТЕ — до построения
+        # прямоугольника и шапки, и без копения всего файла в списке.
+        if max_rows is not None and len(rows) > max_rows:
+            raise ValueError(
+                f"В файле больше {max_rows} строк — превышен лимит {max_rows}. "
+                "Разделите файл на части"
+            )
 
     if not rows:
         raise ValueError("Файл пуст")
@@ -177,29 +190,100 @@ def read_csv_table(content: bytes, max_rows: int | None = MAX_TABLE_ROWS) -> Tab
 # ---------------------------------------------------------------------------
 
 
+def _assert_xlsx_size_safe(content: bytes) -> None:
+    """R44 (F2): пре-чек суммарного НЕСЖАТОГО объёма записей zip-архива.
+
+    XLSX — zip: 5 МБ архива при DEFLATE ~1000:1 разворачивается в гигабайты
+    XML. Читаем только zip-централ (file_size заявлен в заголовке записи,
+    распаковка не нужна) — бомба отсеивается до openpyxl.
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            total = sum(info.file_size for info in zf.infolist())
+    except zipfile.BadZipFile as e:
+        raise ValueError(f"Файл не является корректным XLSX (zip): {e}") from e
+    limit = MAX_XLSX_UNCOMPRESSED_MB * 1024 * 1024
+    if total > limit:
+        raise ValueError(
+            f"Файл разворачивается в {total / (1024 * 1024):.0f} МБ — "
+            f"превышен потолок несжатого объёма {MAX_XLSX_UNCOMPRESSED_MB} МБ. "
+            "Файл похож на архив-бомбу; разделите его на части"
+        )
+
+
+def open_safe_workbook(content: bytes):
+    """Безопасное открытие пользовательского XLSX: бомба-чек + read_only.
+
+    R44 (F2): все парсеры пользовательских файлов открывают книги только
+    через эту точку:
+      - пре-чек несжатого объёма (см. _assert_xlsx_size_safe);
+      - read_only=True — lxml парсит лист потоком, ячейки не материализуются
+        в объектную модель книги целиком (эксперимент R44: бомба 5.4 МБ →
+        пик RSS +16 МБ вместо +1.5 ГБ);
+      - data_only=True — значения формул вместо самих формул (как раньше).
+    Read-only лист можно итерировать повторно (каждый iter_rows открывает
+    парсер заново) — сценарий ExcelBook «прогрев шапки + основной парсинг»
+    работает без переоткрытия книги.
+    """
+    _assert_xlsx_size_safe(content)
+    return load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+
+
 class ExcelBook:
-    """Аналог pd.ExcelFile: список листов + parse() с выбором шапки."""
+    """Аналог pd.ExcelFile: список листов + parse() с выбором шапки.
+
+    R44 (F2): книга открывается в read_only (см. open_safe_workbook), а
+    parse() читает лист ПОТОКОМ с ранним стопом на max_rows+1 строк —
+    лимит проверяется до материализации, хвостовых пустых строк не копим.
+    """
 
     def __init__(self, content: bytes):
-        # не read_only: лист может читаться повторно (поиск шапки + сам парсинг)
-        self._wb = load_workbook(io.BytesIO(content), data_only=True)
+        self._wb = open_safe_workbook(content)
         self.sheet_names = list(self._wb.sheetnames)
+
+    def close(self) -> None:
+        """Read-only книга держит файловый дескриптор — закрываем явным образом."""
+        self._wb.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
 
     def parse(
         self, sheet_name=None, header: int | None = 0, nrows: int | None = None,
         max_rows: int | None = MAX_TABLE_ROWS,
     ) -> Table:
         ws = self._wb[sheet_name] if sheet_name is not None else self._wb[self.sheet_names[0]]
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
 
-        # пустые строки в хвосте отбрасываем (как pandas read_excel)
-        while rows and all(v is None for v in rows[-1]):
-            rows.pop()
+        # Потоковое чтение с сохранением семантики pandas read_excel:
+        # полностью пустые строки В ХВОСТЕ отбрасываются, внутри — остаются.
+        # pending_empty копит хвостовые пустые строки и «возвращается» в
+        # список, если после них пришла непустая.
+        rows: list = []
+        pending_empty: list = []
+        exceeded = False
+        for r in ws.iter_rows(values_only=True):
+            vals = list(r)
+            if all(v is None for v in vals):
+                pending_empty.append(vals)
+                continue
+            rows.extend(pending_empty)
+            pending_empty = []
+            rows.append(vals)
+            if max_rows is not None and len(rows) > max_rows:
+                exceeded = True
+                break
+
         # R30 (С-2): потолок по ИСХОДНОМУ листу (до nrows-обрезки) — иначе
-        # «прогревочный» вызов с nrows=30 (поиск шапки) пропускал бы гигантов
-        if max_rows is not None and len(rows) > max_rows:
+        # «прогревочный» вызов с nrows=30 (поиск шапки) пропускал бы гигантов.
+        # R44 (F2): при раннем стопе полный размер листа неизвестен —
+        # честно пишем «больше лимита».
+        if exceeded:
             raise ValueError(
-                f"На листе {len(rows)} строк — превышен лимит {max_rows}. "
+                f"На листе больше {max_rows} строк — превышен лимит {max_rows}. "
                 "Разделите файл на части"
             )
         if nrows is not None:
@@ -228,4 +312,5 @@ def read_excel_table(
     max_rows: int | None = MAX_TABLE_ROWS,
 ) -> Table:
     """XLSX -> Table одним вызовом (первый лист по умолчанию)."""
-    return ExcelBook(content).parse(sheet_name=sheet_name, header=header, max_rows=max_rows)
+    with ExcelBook(content) as book:
+        return book.parse(sheet_name=sheet_name, header=header, max_rows=max_rows)

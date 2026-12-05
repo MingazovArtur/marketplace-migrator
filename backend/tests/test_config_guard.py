@@ -18,7 +18,11 @@ from core.config import Settings
 def test_change_me_jwt_secret_in_production_raises():
     """Скопированный как есть .env.example не стартует в production."""
     with pytest.raises(ValueError, match="CHANGE_ME"):
-        Settings(ENVIRONMENT="production", JWT_SECRET="CHANGE_ME__python_-c_x")
+        Settings(
+            ENVIRONMENT="production",
+            JWT_SECRET="CHANGE_ME__python_-c_x",
+            COOKIE_SECURE=True,
+        )
 
 
 def test_change_me_database_url_in_production_raises():
@@ -26,12 +30,45 @@ def test_change_me_database_url_in_production_raises():
         Settings(
             ENVIRONMENT="production",
             DATABASE_URL="postgresql+psycopg2://u:CHANGE_ME@db:5432/x",
+            COOKIE_SECURE=True,
         )
 
 
 def test_change_me_admin_password_in_production_raises():
     with pytest.raises(ValueError, match="ADMIN_PASSWORD"):
-        Settings(ENVIRONMENT="production", ADMIN_PASSWORD="CHANGE_ME__x")
+        Settings(
+            ENVIRONMENT="production",
+            ADMIN_PASSWORD="CHANGE_ME__x",
+            COOKIE_SECURE=True,
+        )
+
+
+def test_production_without_cookie_secure_raises():
+    """R44 (F3): прод за HTTPS — кука без Secure не должна стартовать молча."""
+    with pytest.raises(ValueError, match="COOKIE_SECURE"):
+        Settings(
+            ENVIRONMENT="production",
+            JWT_SECRET="real-secret-token-hex-32-bytes",
+            DATABASE_URL="postgresql+psycopg2://u:realpass@db:5432/x",
+            POSTGRES_PASSWORD="realpass",
+        )
+
+
+def test_production_with_cookie_secure_ok():
+    """Полный прод-набор проходит валидатор."""
+    settings = Settings(
+        ENVIRONMENT="production",
+        JWT_SECRET="real-secret-token-hex-32-bytes",
+        DATABASE_URL="postgresql+psycopg2://u:realpass@db:5432/x",
+        POSTGRES_PASSWORD="realpass",
+        COOKIE_SECURE=True,
+    )
+    assert settings.COOKIE_SECURE is True
+
+
+def test_dev_cookie_secure_false_by_default():
+    """В dev кука без Secure — норма (localhost по http)."""
+    assert Settings(ENVIRONMENT="development").COOKIE_SECURE is False
 
 
 def test_change_me_in_dev_only_warns(caplog):

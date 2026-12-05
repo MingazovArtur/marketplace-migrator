@@ -26,6 +26,7 @@ from services.template_filler import (
     _expand_products_for_platform,
     _row_values,
 )
+from services.xlsx_safe import safe_cell
 
 HEADER_ROW = 1
 DATA_START_ROW = 2
@@ -125,7 +126,8 @@ def build_megamarket_workbook(products: list, spec: dict | None = None) -> Workb
             val = values.get(key)
             if val in (None, ""):
                 continue
-            cell = ws.cell(row=r, column=col, value=val)
+            # F1 (R44): guard от formula-injection в строках из чужих файлов
+            cell = safe_cell(ws, r, col, val)
             cell.font = DATA_FONT
 
     # --- Ширины колонок, высота шапки и закрепление ---

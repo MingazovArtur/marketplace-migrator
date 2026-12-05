@@ -63,6 +63,9 @@ server {
     # Security-заголовки: HSTS (только HTTPS) + базовый набор из сниппета
     # (С-6: nosniff, X-Frame-Options, Referrer-Policy, Permissions-Policy, CSP).
     # Сниппет подключается и в location'ах со своими add_header — см. файл.
+    # R44 (F6): preload осознанно НЕ включаем — это заявка на
+    # hstspreload.org с многолетним сроком вывода домена из списка;
+    # добавляется только после стабильной работы HSTS.
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     include /etc/nginx/conf.d/security-headers.inc;
 
@@ -122,9 +125,13 @@ server {
     }
 
     # Маркетинг-статика: реальные файлы, честные 404.
+    # R44: + $uri.html — синхрон с default.conf (R42, коммит 6): «чистые» URL
+    # статических страниц (/pricing → pricing.html). До синка /pricing,
+    # /help, /privacy, /terms давали 404 на HTTPS-сервере — а именно он
+    # обслуживает домен (футер всех SEO-страниц ссылается на эти пути).
     location / {
         root /usr/share/nginx/html;
-        try_files $uri $uri/ =404;
+        try_files $uri $uri/ $uri.html =404;
         add_header Cache-Control "no-cache";
         include /etc/nginx/conf.d/security-headers.inc;
     }
@@ -136,5 +143,8 @@ server {
 
     gzip on;
     gzip_min_length 1024;
-    gzip_types text/css application/javascript application/json image/svg+xml;
+    # R44 (F6): + application/xml text/xml — sitemap.xml жмётся (robots и
+    # sitemap раздаются из корня маркетинга); text/plain — robots.txt
+    gzip_types text/css application/javascript application/json image/svg+xml
+               application/xml text/xml text/plain;
 }

@@ -38,6 +38,13 @@ docker compose up --build   # API: localhost:8000 (swagger: /docs), фронт: 
 + [deploy/](deploy/) (nginx-конфиги, HTTPS одной командой, бэкапы БД).
 Разработка и тесты (без Docker): [docs/engineering.md](docs/engineering.md).
 
+**Деплой на прод (после git pull):** `docker compose -f docker-compose.prod.yml up -d --build`
+и — если менялись nginx-конфиги (deploy/nginx/**) — перегенерировать
+серверный `conf.d/https.conf` из шаблона: `bash deploy/https/refresh-https-conf.sh`.
+Это файл генерации setup-https.sh: git pull его НЕ обновляет, и после R38
+устаревшая копия ломала весь /app/ (инцидент 05.12 — детали в
+[docs/engineering.md §14](docs/engineering.md)).
+
 ---
 
 ## 1. Идея и смысл проекта

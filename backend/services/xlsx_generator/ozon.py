@@ -23,6 +23,7 @@ from services.xlsx_generator.common import (
     _row3_marker,
     _unique_articles,
 )
+from services.xlsx_safe import safe_cell
 
 
 def _cell_value(product: dict, col: dict, attr_map: dict, row_num: int):
@@ -242,7 +243,8 @@ def build_ozon_workbook(products: list, spec: dict | None) -> Workbook:
             value = _cell_value(product, col, attr_map, row_num=r - DATA_START_ROW + 1)
             if value is None or value == "":
                 continue
-            ws.cell(row=r, column=idx, value=value)
+            # F1 (R44): guard от formula-injection (=HYPERLINK и т.п. в названии)
+            safe_cell(ws, r, idx, value)
 
     _build_extra_sheet(
         wb,

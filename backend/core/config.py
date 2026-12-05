@@ -216,6 +216,16 @@ class Settings(BaseSettings):
                 "ENVIRONMENT=production, но SECRET_KEY (или JWT_SECRET) не задан. "
                 "Укажите SECRET_KEY в .env или переменной окружения."
             )
+        # R44 (F3 ревью): прод работает за HTTPS (deploy/https) — кука без
+        # Secure уезжает на http-запросах до редиректа 301. Fail-fast, чтобы
+        # забытый .env-флаг не разворачивался молча (чеклист HTTPS-GO-LIVE
+        # требовал его руками — теперь гейтит валидатор).
+        if self.ENVIRONMENT == "production" and not self.COOKIE_SECURE:
+            raise ValueError(
+                "ENVIRONMENT=production требует COOKIE_SECURE=true: сайт работает "
+                "за HTTPS, кука без флага Secure отправляется и по http до "
+                "редиректа. Добавьте COOKIE_SECURE=true в .env."
+            )
         if self.SECRET_KEY == DEV_SECRET_FALLBACK:
             logger.warning("⚠️ Используется DEV-значение SECRET_KEY. Задайте SECRET_KEY в .env!")
         return self
