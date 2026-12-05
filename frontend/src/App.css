@@ -3270,3 +3270,418 @@ tr.selected td:first-child {
 .pub-retry-note {
   opacity: 0.8;
 }
+
+/* ==================== Конструктор карточки (Коммит 16) ==================== */
+
+.constructor-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.constructor-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+}
+
+.constructor-head h1 {
+  margin: 0 0 0.35rem;
+  font-size: 1.6rem;
+}
+
+.constructor-sub {
+  margin: 0;
+  color: var(--text-secondary, #6b7280);
+  max-width: 60ch;
+}
+
+.constructor-head-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.constructor-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .constructor-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Список карточек ---------- */
+
+.constructor-cards {
+  position: sticky;
+  top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+@media (max-width: 900px) {
+  .constructor-cards {
+    position: static;
+  }
+}
+
+.constructor-cards-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.constructor-cards-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.constructor-cards-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.constructor-cards-list li {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.constructor-card-item {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 10px);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.constructor-card-item.active {
+  border-color: var(--accent-primary, #3b82f6);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary, #3b82f6) 25%, transparent);
+}
+
+.constructor-card-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.constructor-card-meta {
+  font-size: 0.8rem;
+  color: var(--text-secondary, #6b7280);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.constructor-card-del {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #6b7280);
+  cursor: pointer;
+  padding: 0 0.4rem;
+  border-radius: 8px;
+}
+
+.constructor-card-del:hover {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.constructor-gate {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  align-items: flex-start;
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 7%, transparent);
+}
+
+.constructor-gate p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+/* ---------- Блоки формы ---------- */
+
+.constructor-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.constructor-block h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+}
+
+.constructor-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.constructor-platform {
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 500;
+}
+
+.constructor-platform.active {
+  border-color: var(--accent-primary, #3b82f6);
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 12%, transparent);
+}
+
+.constructor-platform:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.constructor-search {
+  width: 100%;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-secondary, transparent);
+  color: inherit;
+}
+
+.constructor-selected {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0;
+  color: #10b981;
+  font-weight: 600;
+}
+
+.constructor-categories {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.constructor-category {
+  width: 100%;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.constructor-category:hover {
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 8%, transparent);
+}
+
+.constructor-category.active {
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 16%, transparent);
+  font-weight: 600;
+}
+
+.constructor-hint {
+  color: var(--text-secondary, #6b7280);
+  font-size: 0.85rem;
+  margin: 0.35rem 0;
+}
+
+.constructor-note {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-md, 10px);
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 8%, transparent);
+  font-size: 0.88rem;
+}
+
+/* ---------- Поля формы ---------- */
+
+.constructor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.constructor-fieldset {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 10px);
+  padding: 0.75rem 0.9rem 0.9rem;
+  margin: 0;
+}
+
+.constructor-fieldset legend {
+  font-weight: 600;
+  padding: 0 0.4rem;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.95rem;
+}
+
+.constructor-fieldset legend .link {
+  border: none;
+  background: none;
+  color: var(--accent-primary, #3b82f6);
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 400;
+  padding: 0;
+}
+
+.constructor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.75rem;
+}
+
+.constructor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.constructor-field.boolean {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.constructor-label {
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.constructor-label .req {
+  color: #ef4444;
+  font-style: normal;
+  margin-left: 2px;
+}
+
+.constructor-field input,
+.constructor-field select,
+.constructor-field textarea {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary, transparent);
+  color: inherit;
+  font: inherit;
+}
+
+.constructor-field.boolean input {
+  width: auto;
+}
+
+.constructor-multi {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.constructor-multi .chip {
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.82rem;
+}
+
+.constructor-multi .chip.on {
+  border-color: var(--accent-primary, #3b82f6);
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 16%, transparent);
+  font-weight: 600;
+}
+
+/* ---------- Итоги проверки ---------- */
+
+.constructor-checklist {
+  border-top: 1px solid var(--border-color);
+  padding-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.constructor-checklist h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.constructor-issue {
+  margin: 0;
+  font-size: 0.88rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.constructor-issue.error {
+  color: #ef4444;
+}
+
+.constructor-issue.warning {
+  color: #d97706;
+}
+
+.constructor-card-meta .badge-error,
+.constructor-checklist .badge-error {
+  background: rgba(239, 68, 68, 0.15);
+  color: #ef4444;
+}
+
+.constructor-card-meta .badge-ok,
+.constructor-checklist .badge-ok {
+  background: rgba(16, 185, 129, 0.15);
+  color: #10b981;
+}

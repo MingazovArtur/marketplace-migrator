@@ -46,6 +46,15 @@ SERVER_EVENTS = frozenset(
         # отдельное имя, чтобы public_claim_ok считался ровно один раз
         "public_claim_repeat",
         "public_claim_fail",
+        # Конструктор карточки (Коммит 16): воронка «сессия → карточки →
+        # проверка → перенос»; repeat/fail — по образцу claim превью
+        "constructor_session_start",
+        "constructor_autosave",
+        "constructor_validate",
+        "constructor_card_created",
+        "constructor_claim_ok",
+        "constructor_claim_repeat",
+        "constructor_claim_fail",
     }
 )
 

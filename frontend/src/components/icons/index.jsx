@@ -406,6 +406,19 @@ const ICONS = {
       </g>
     </>
   ),
+  /* Конструктор карточки (Коммит 16): форма-бланк + карандаш */
+  constructor: (
+    <>
+      <g stroke="currentColor">
+        <rect x="3" y="4" width="13" height="16" rx="2" />
+        <path d="M6 9h7" />
+        <path d="M6 13h4" />
+      </g>
+      <g stroke={A}>
+        <path d="m14.5 15.5 5-5 2 2-5 5-2.5.5Z" />
+      </g>
+    </>
+  ),
   file: (
     <>
       <g stroke="currentColor">

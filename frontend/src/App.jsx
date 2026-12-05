@@ -70,6 +70,7 @@ const ResetPasswordPage = lazy(() =>
  * Тяжёлые компоненты демо уходят в отдельный чанк: главная гостевая
  * страница не распухает. */
 const PublicDemoPage = lazy(() => import('./components/public/PublicDemoPage'));
+const ConstructorPage = lazy(() => import('./pages/ConstructorPage'));
 /* Токен демо-сессии (sessionStorage) — читаем в App и AuthModal (Коммит 5) */
 import { TOKEN_STORAGE_KEY } from './hooks/usePublicPreview';
 
@@ -624,6 +625,19 @@ function App() {
           />
           {/* Легаси-путь анонимного превью — всегда в актуальное демо */}
           <Route path="/preview" element={<Navigate to="/demo" replace />} />
+          {/* ✅ Коммит 16: конструктор карточки (аноним — сессия ≤3 карточек,\n              после регистрации — перенос в аккаунт и выгрузка шаблона) */}
+          <Route
+            path="/constructor"
+            element={
+              <Suspense fallback={<ViewFallback />}>
+                <ConstructorPage
+                  isAuthenticated={false}
+                  onOpenAuth={openAuth}
+                  onNotify={setMessage}
+                />
+              </Suspense>
+            }
+          />
           <Route
             path="/privacy"
             element={
@@ -753,6 +767,20 @@ function App() {
                   onImport={() => setShowImportModal(true)}
                   onStartWizard={() => setShowWizard(true)}
                 />
+              }
+            />
+            {/* ✅ Коммит 16: конструктор карточки — карточки сразу в аккаунте,
+                выгрузка через существующую модалку экспорта */}
+            <Route
+              path="/constructor"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <ConstructorPage
+                    isAuthenticated
+                    onNotify={setMessage}
+                    onExport={handleOpenExport}
+                  />
+                </Suspense>
               }
             />
             {/* Аналитика селлера — всем авторизованным */}

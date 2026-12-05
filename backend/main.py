@@ -32,6 +32,7 @@ from routers import (
     attributes,
     auth,
     categories,
+    constructor,  # /api/constructor/* — конструктор карточки товара (Коммит 16)
     email_router,
     export,
     history,
@@ -296,6 +297,7 @@ app.include_router(profiles.router)  # профили миграции (площ
 app.include_router(admin.router)  # админ-панель: пользователи/роли/статистика
 app.include_router(analytics.router)  # аналитика селлера: заполненность/категории/правки
 app.include_router(public.router)  # публичный превью-контур (Коммит 2)
+app.include_router(constructor.router)  # конструктор карточки товара (Коммит 16)
 
 # ============================================================
 # Статика: раздача скачанных фото

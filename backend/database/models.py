@@ -154,6 +154,18 @@ class Product(Base):
     last_export_at = Column(DateTime, nullable=True)
     last_export_platform = Column(String, nullable=True)
 
+    # Коммит 16 (конструктор карточки): спец-данные карточки, созданной
+    # в конструкторе на сайте. Структура:
+    #   {"platform": "ozon",
+    #    "category_code": "<id категории из platform_category_specs>",
+    #    "category_name": "…",
+    #    "attributes": {"<код атрибута>": "значение" | ["a", "b"]},
+    #    "overrides": {}}
+    # Канонические поля (название/цена/SKU/бренд/фото/логистика) живут в
+    # ОБЫЧНЫХ колонках Product — конструктор лишь дополняет их словарём
+    # атрибутов выбранной площадки. NULL у товаров, созданных импортом.
+    constructor = Column(JSON, nullable=True)
+
     owner = relationship("User", back_populates="products")
     attributes = relationship(
         "ProductAttribute", back_populates="product", cascade="all, delete-orphan"

@@ -9,6 +9,7 @@ import Icon from '../icons';
 const NAV = [
   { to: '/dashboard', label: 'Дашборд', icon: 'dashboard' },
   { to: '/products', label: 'Товары', icon: 'products' },
+  { to: '/constructor', label: 'Конструктор', icon: 'constructor' }, // Коммит 16: карточка с нуля
   { to: '/import', label: 'Импорт', icon: 'import' },
   { to: '/mapping', label: 'Маппинг', icon: 'mapping' },
   { to: '/specs', label: 'Спецификации', icon: 'layers' },
