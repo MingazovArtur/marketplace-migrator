@@ -14,6 +14,7 @@ class Platform(StrEnum):
     MEGAMARKET = "megamarket"
     HOLODILNIK = "holodilnik"
     ALIEXPRESS = "aliexpress"
+    UZUM = "uzum"
 
     @classmethod
     def all_values(cls):
@@ -64,6 +65,12 @@ PLATFORM_CONFIG = {
         "logo": "AE",
         "import_methods": ["file", "yml"],
     },
+    "uzum": {
+        "name": "Uzum Market",
+        "color": "#7000ff",
+        "logo": "UZ",
+        "import_methods": ["file"],
+    },
 }
 
 PRICE_RULES = {
@@ -74,4 +81,7 @@ PRICE_RULES = {
     "megamarket": 1.0,
     "holodilnik": 1.0,
     "aliexpress": 1.0,
+    # Uzum Market: цены в целых сумах UZS, БЕЗ множителя —
+    # конвертацию RUB→UZS селлер выбирает сам (коммит 10, quota-MVP)
+    "uzum": 1.0,
 }

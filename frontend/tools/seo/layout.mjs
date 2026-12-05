@@ -188,6 +188,23 @@ main { max-width: 980px; margin: 0 auto; padding: 0 1.5rem; }
 }
 .links-block a:hover { border-color: #6366f1; }
 .links-block .note { display: block; font-weight: 400; color: #4b5261; font-size: 0.85rem; margin-top: 0.15rem; }
+
+/* Коммит 10 (Uzum): waitlist «перенос под ключ» — спрос измеряем beacon-ом */
+.waitlist { padding: 1.25rem 0; }
+.waitlist .box {
+  border: 1px solid #ddd4ff;
+  background: #f6f2ff;
+  border-radius: 12px;
+  padding: 1.25rem 1.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.waitlist .box p { margin: 0; color: #2a3040; }
+.waitlist .box .sub { color: #4b5261; font-size: 0.9rem; margin-top: 0.2rem; }
+.waitlist .cta-btn { background: #7000ff; white-space: nowrap; }
 `;
 
 const esc = (s) =>
@@ -313,6 +330,22 @@ ${cats ? `        <div class="cats">\n${cats}\n        </div>` : ''}
         <ul>
 ${items}
         </ul>
+      </section>`;
+    }
+    /* Коммит 10 (Uzum): waitlist «перенос под ключ». Кнопка ведёт в демо с
+     * utm_campaign + waitlist=uzum — лендинг демо шлёт beacon uzum_waitlist
+     * (whitelist в services/funnel.py) — спрос виден в админке воронки. */
+    case 'waitlist': {
+      const slug = esc(block.campaign || page.slug || '');
+      const href = `/app/demo?utm_source=seo&utm_campaign=${slug}&waitlist=uzum`;
+      return `      <section class="waitlist">
+        <div class="box">
+          <div>
+            <p><strong>${esc(block.text)}</strong></p>
+            <p class="sub">${esc(block.sub || 'Оставьте заявку в демо — вернёмся с предложением.')}</p>
+          </div>
+          <a class="cta-btn" href="${esc(href)}">${esc(block.action || 'Нужен перенос под ключ')}</a>
+        </div>
       </section>`;
     }
     case 'notfound': {

@@ -102,22 +102,37 @@ class CategoryMapper:
 
     def __init__(self):
         self.data_file = Path(__file__).parent.parent / "data" / "marketplace_categories.json"
+        self.uzum_file = Path(__file__).parent.parent / "data" / "uzum_categories.json"
         self.data = self._load_data()
 
         self._ozon_by_name = self._build_name_index(self.data.get("ozon_categories", {}))
         self._wb_by_name = self._build_name_index(self.data.get("wildberries_subjects", {}))
         self._yandex_by_name = self._build_name_index(self.data.get("yandex_categories", {}))
+        self._uzum_by_name = self._build_name_index(self.data.get("uzum_categories", {}))
 
     def _load_data(self) -> dict:
         if self.data_file.exists():
             with open(self.data_file, encoding="utf-8") as f:
-                return json.load(f)
-        return {
-            "ozon_categories": {},
-            "wildberries_subjects": {},
-            "yandex_categories": {},
-            "mapping": {},
-        }
+                data = json.load(f)
+        else:
+            data = {
+                "ozon_categories": {},
+                "wildberries_subjects": {},
+                "yandex_categories": {},
+                "mapping": {},
+            }
+        # Коммит 10: сид Uzum (верх дерева из эталонного шаблона) — отдельным
+        # файлом, как wildberries_subjects.json; в marketplace_categories.json
+        # не смешиваем, чтобы не раздувать общий файл.
+        if self.uzum_file.exists():
+            try:
+                with open(self.uzum_file, encoding="utf-8") as f:
+                    data["uzum_categories"] = json.load(f).get("uzum_categories", {})
+            except (OSError, json.JSONDecodeError):
+                data["uzum_categories"] = {}
+        else:
+            data["uzum_categories"] = {}
+        return data
 
     def _build_name_index(self, categories: dict) -> dict:
         index = {}
@@ -237,6 +252,63 @@ class CategoryMapper:
                     return {"id": o_id, "name": o_name}
             return {"id": "1", "name": "Дом и сад"}
 
+        # === МАППИНГ НА UZUM MARKET (Коммит 10) ===
+        # Идентификаторы — из снапшота дерева категорий эталонного шаблона
+        # (static/templates/uzum_official.xlsm, Лист2): сид в data/uzum_categories.json.
+        # Фолбэк — корень «Товары для дома» (id 10018).
+        if target_platform == "uzum":
+            rules = [
+                (["обув", "кроссовк", "ботинк", "сапог", "туфл"], "10013", "Обувь"),
+                (
+                    [
+                        "электрон",
+                        "аудио",
+                        "наушник",
+                        "смартфон",
+                        "телефон",
+                        "ноутбук",
+                        "планшет",
+                        "телевизор",
+                        "монитор",
+                        "гаджет",
+                    ],
+                    "10020",
+                    "Электроника",
+                ),
+                (
+                    ["одежд", "футболк", "брюк", "плать", "куртк", "худи", "свитер", "джинс"],
+                    "10014",
+                    "Одежда",
+                ),
+                (["красот", "косметик", "парфюм", "уход"], "10012", "Красота и уход"),
+                (["игрушк", "детск", "малыш", "конструктор"], "10007", "Детские товары"),
+                (["спорт", "фитнес", "тренажёр"], "10015", "Спорт и отдых"),
+                (["зоо", "корм", "животн"], "10019", "Зоотовары"),
+                (["книг", "журнал"], "10011", "Книги"),
+                (["продукт", "еда", "напитк", "чай", "кофе"], "1821", "Продукты питания"),
+                (["мебел", "стол", "шкаф", "кресло"], "2894", "Мебель"),
+                (["дач", "сад", "огород", "цвет"], "10006", "Дача, сад и огород"),
+                (["стройк", "ремонт", "инструмент", "отдел"], "10016", "Строительство и ремонт"),
+                (["автотовар", "авто", "шин"], "10002", "Автотовары"),
+                (
+                    ["бытовая техник", "холодильник", "стиральн", "пылесос", "чайник"],
+                    "10004",
+                    "Бытовая техника",
+                ),
+                (["туризм", "рыбалк", "поход", "палатк"], "10039", "Туризм, рыбалка и охота"),
+                (["канцеляр", "тетрад", "ручк"], "10010", "Канцтовары"),
+                (["здоров", "витамин", "бад"], "10009", "Здоровье"),
+                (
+                    ["уборка", "швабра", "ведро", "поломоеч", "декор", "интерьер"],
+                    "10018",
+                    "Товары для дома",
+                ),
+            ]
+            for keywords, u_id, u_name in rules:
+                if any(kw in source_lower for kw in keywords):
+                    return {"id": u_id, "name": u_name}
+            return {"id": "10018", "name": "Товары для дома"}
+
         return {"id": "1", "name": "Общая категория"}
 
     def get_all_categories(self, platform: str) -> list[dict]:
@@ -245,6 +317,7 @@ class CategoryMapper:
             "ozon": "ozon_categories",
             "wildberries": "wildberries_subjects",
             "yandex": "yandex_categories",
+            "uzum": "uzum_categories",
         }
         key = key_map.get(platform, "ozon_categories")
         return list(self.data.get(key, {}).values())

@@ -4,8 +4,8 @@ import re
 
 from openpyxl import Workbook
 
-from services.xlsx_safe import safe_cell
 from services.xlsx_generator.columns import BRAND_NAMES, DICT_LIMIT, G_ATTRS, G_UNION, G_VARIANT
+from services.xlsx_safe import safe_cell
 
 
 def _slug(name: str) -> str:

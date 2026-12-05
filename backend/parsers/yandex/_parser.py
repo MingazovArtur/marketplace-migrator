@@ -6,11 +6,8 @@
 примера Makita, плоский CSV через find_column.
 """
 
-import io
 import logging
 from typing import Any
-
-import openpyxl
 
 from parsers.base import BaseFileParser, ParseResult
 from parsers.tables import MAX_TABLE_ROWS, open_safe_workbook, read_csv_table

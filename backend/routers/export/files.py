@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth import get_current_user
+from core.config import settings
 from core.platforms import Platform
 from core.rate_limit import limiter
 from database.models import User
@@ -24,11 +25,18 @@ from routers.export._queries import (
     mark_exported,
 )
 from routers.export._support import XLSX_MIME, parse_product_ids, safe_disposition
+from services import export_quota
 from services.export_builder import build_rows, build_upload_file
 from services.export_validator import has_errors, validate_product
 from services.xlsx_io import rows_workbook, write_columns
 
 router = APIRouter()
+
+
+def _guard_platform_enabled(platform: str) -> None:
+    """Фича-флаги площадок (Коммит 10: UZUM_ENABLED)."""
+    if platform == "uzum" and not settings.UZUM_ENABLED:
+        raise HTTPException(status_code=404, detail=f"Платформа '{platform}' временно недоступна")
 
 
 @limiter.limit("10/minute")
@@ -40,6 +48,22 @@ async def export_template(
 ):
     if platform not in Platform.all_values():
         raise HTTPException(status_code=404, detail=f"Платформа '{platform}' не найдена")
+    _guard_platform_enabled(platform)
+
+    # Uzum: официальный .xlsm-шаблон из кабинета (эталон в static/templates) —
+    # макросы фильтров и словари категорий в одном файле, ничего не выдумываем
+    if platform == "uzum":
+        from services.xlsx_generator.uzum import UZUM_TEMPLATE_PATH
+
+        if not UZUM_TEMPLATE_PATH.is_file():
+            raise HTTPException(status_code=404, detail="Эталонный шаблон Uzum недоступен")
+        output = io.BytesIO(UZUM_TEMPLATE_PATH.read_bytes())
+        output.seek(0)
+        return StreamingResponse(
+            output,
+            media_type=XLSX_MIME,
+            headers={"Content-Disposition": safe_disposition("uzum_official_template.xlsm")},
+        )
 
     # AliExpress и Мегамаркет: шаблон-пример в структуре официального XLSX площадки
     if platform in ("aliexpress", "megamarket"):
@@ -122,6 +146,7 @@ async def export_for_platform(
 ):
     if platform not in Platform.all_values():
         raise HTTPException(status_code=404, detail=f"Платформа '{platform}' не найдена")
+    _guard_platform_enabled(platform)
 
     ids = parse_product_ids(product_id, product_ids)
     products = await get_products_for_export_async(
@@ -148,12 +173,20 @@ async def export_for_platform(
             detail="Нет товаров, прошедших валидацию (проверьте цены и названия)",
         )
 
+    # Коммит 10: бесплатный лимит выгрузки (пока только uzum) — ДО генерации;
+    # списание — после успешной сборки файла (ошибка генерации не тратит лимит)
+    await asyncio.to_thread(export_quota.check_quota, current_user.id, platform, valid_products)
+
     try:
         output = await asyncio.to_thread(build_upload_file, valid_products, platform)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    filename = f"upload_{platform}_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    # Uzum — .xlsm (официальный шаблон с макросами фильтров) или ZIP категорий
+    ext = ".xlsm" if platform == "uzum" else ".xlsx"
+    filename = f"upload_{platform}_{datetime.now().strftime('%Y%m%d_%H%M')}{ext}"
+
+    await asyncio.to_thread(export_quota.consume_quota, current_user.id, platform, valid_products)
 
     op_log.log_file_operation(
         user_id=current_user.id,

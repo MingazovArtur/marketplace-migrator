@@ -135,8 +135,9 @@ EXPORT_FORMATS = {
     "holodilnik": {"sheet": "Товары", "row_mapper": _holodilnik_row},
 }
 
-# AliExpress и Мегамаркет собираются билдерами официальной структуры
-# (services.xlsx_generator.aliexpress / megamarket) — в build_rows и build_upload_file.
+# AliExpress, Мегамаркет и Uzum собираются билдерами официальной структуры
+# (services.xlsx_generator.aliexpress / megamarket / uzum) — в build_rows и build_upload_file.
+# Uzum: .xlsm эталон (VBA-макросы фильтров), одна категория на файл.
 
 
 def build_rows(products: list, platform: str) -> list:
@@ -151,6 +152,11 @@ def build_rows(products: list, platform: str) -> list:
 
         return megamarket_flat_rows(products)
 
+    if platform == "uzum":
+        from services.xlsx_generator.uzum import uzum_flat_rows
+
+        return uzum_flat_rows(products)
+
     fmt = EXPORT_FORMATS.get(platform)
     if not fmt:
         raise ValueError(f"Нет формата файла выгрузки для площадки '{platform}'")
@@ -159,19 +165,27 @@ def build_rows(products: list, platform: str) -> list:
 
 def build_upload_file(products: list, platform: str) -> io.BytesIO:
     """Собирает XLSX для загрузки в личный кабинет целевой площадки."""
-    # AliExpress и Мегамаркет: книга в структуре официального шаблона площадки
-    if platform in ("aliexpress", "megamarket"):
+    # AliExpress, Мегамаркет и Uzum: книга в структуре официального шаблона площадки
+    if platform in ("aliexpress", "megamarket", "uzum"):
         if platform == "aliexpress":
             from services.xlsx_generator.aliexpress import build_aliexpress_workbook
 
             wb = build_aliexpress_workbook(products)
-        else:
+            output = io.BytesIO()
+            wb.save(output)
+        elif platform == "megamarket":
             from services.xlsx_generator.megamarket import build_megamarket_workbook
 
             wb = build_megamarket_workbook(products)
+            output = io.BytesIO()
+            wb.save(output)
+        else:
+            # Uzum: байты готового .xlsm (эталон с VBA), возможно ZIP нескольких категорий
+            from services.xlsx_generator import generate_export
 
-        output = io.BytesIO()
-        wb.save(output)
+            data, _filename = generate_export(products, {}, "uzum")
+            output = io.BytesIO(data)
+
         output.seek(0)
         logger.info(f"📤 Сформирован файл выгрузки для {platform}: {len(products)} товаров")
         return output

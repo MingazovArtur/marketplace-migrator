@@ -20,8 +20,8 @@ import pytest
 from openpyxl import Workbook
 
 from parsers.tables import (
-    MAX_XLSX_UNCOMPRESSED_MB,
     MAX_TABLE_ROWS,
+    MAX_XLSX_UNCOMPRESSED_MB,
     ExcelBook,
     _assert_xlsx_size_safe,
     open_safe_workbook,
@@ -50,11 +50,13 @@ def zip_bomb() -> bytes:
     Пишем стримом (chunks по 8 МБ), чтобы не держать 600 МБ в RSS теста.
     """
     bomb = io.BytesIO()
-    with zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        with zf.open("xl/worksheets/sheet1.xml", "w") as f:
-            chunk = b"0" * (8 * 1024 * 1024)
-            for _ in range(75):  # ~600 МБ заявленного XML
-                f.write(chunk)
+    with (
+        zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf,
+        zf.open("xl/worksheets/sheet1.xml", "w") as f,
+    ):
+        chunk = b"0" * (8 * 1024 * 1024)
+        for _ in range(75):  # ~600 МБ заявленного XML
+            f.write(chunk)
     return bomb.getvalue()
 
 
@@ -92,15 +94,16 @@ class TestEarlyStop:
         (как и test_tables_row_limit.py проверяем малым max_rows: путь кода
         тот же — ранний стоп в цикле стрима).
         """
-        with ExcelBook(_xlsx_bytes(3000)) as book:
-            with pytest.raises(ValueError, match="превышен лимит 500"):
-                book.parse(max_rows=500)
+        with (
+            ExcelBook(_xlsx_bytes(3000)) as book,
+            pytest.raises(ValueError, match="превышен лимит 500"),
+        ):
+            book.parse(max_rows=500)
 
     def test_warmup_nrows_still_rejects_giants(self):
         """R30 (С-2): «прогревочный» вызов с nrows не пропускает гигантов."""
-        with ExcelBook(_xlsx_bytes(8)) as book:
-            with pytest.raises(ValueError, match="превышен лимит 3"):
-                book.parse(max_rows=3, nrows=30, header=None)
+        with ExcelBook(_xlsx_bytes(8)) as book, pytest.raises(ValueError, match="превышен лимит 3"):
+            book.parse(max_rows=3, nrows=30, header=None)
 
     def test_read_excel_table_param(self):
         with pytest.raises(ValueError, match="превышен лимит 4"):

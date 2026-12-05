@@ -42,4 +42,11 @@ export const PLATFORMS = [
     logoText: 'AE',
     importMethods: ['key', 'file'],
   },
+  {
+    id: 'uzum',
+    name: 'Uzum Market',
+    color: '#7000ff',
+    logoText: 'UZ',
+    importMethods: ['file'],
+  },
 ];

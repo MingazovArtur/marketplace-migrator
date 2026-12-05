@@ -22,6 +22,10 @@ const PLATFORM_LABELS = {
   wildberries: 'Wildberries',
   yandex: 'Яндекс Маркет',
   magnit: 'Магнит Маркет',
+  megamarket: 'Мегамаркет',
+  holodilnik: 'Холодильник.ру',
+  aliexpress: 'AliExpress',
+  uzum: 'Uzum Market',
 };
 
 const StatCard = ({ label, value, hint, tone }) => (

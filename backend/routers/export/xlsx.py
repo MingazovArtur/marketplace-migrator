@@ -6,6 +6,7 @@ async-постановка, статус и скачивание фоновых 
 заменены общим load_user_products; поведение фильтров сохранено.
 """
 
+import asyncio
 import logging
 import time
 from pathlib import Path
@@ -16,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celery_app import celery_app
 from core.auth import get_current_user
+from core.config import settings
+from core.platforms import Platform
 from core.rate_limit import limiter
 from database.models import User
 from database.repository import stats_repo
@@ -34,12 +37,21 @@ from routers.export._support import (
     safe_disposition,
 )
 from routers.export._xlsx_dispatch import run_xlsx_via_celery_or_thread
+from services import export_quota
 from tasks import generate_xlsx_export_task, get_progress
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _ALLOWED_STATUSES = ("success", "pending", "processing", "error", "all")
+
+
+def _guard_platform_enabled(platform: str) -> None:
+    """Фича-флаги площадок (Коммит 10: UZUM_ENABLED)."""
+    if platform == "uzum" and not settings.UZUM_ENABLED:
+        raise HTTPException(status_code=404, detail=f"Платформа '{platform}' временно недоступна")
+    if platform not in Platform.all_values():
+        raise HTTPException(status_code=404, detail=f"Платформа '{platform}' не найдена")
 
 
 @limiter.limit("30/minute")
@@ -59,6 +71,7 @@ async def export_xlsx_v2(
     XLSX v2: выгрузка по эталонному шаблону площадки (Ozon, Яндекс Маркет, WB, Магнит).
     Тяжёлые выгрузки автоматически изолируются в очереди Celery `xlsx_export`.
     """
+    _guard_platform_enabled(platform)
     if not status or status not in _ALLOWED_STATUSES:
         status = "success"
 
@@ -85,6 +98,10 @@ async def export_xlsx_v2(
     product_dicts = [product_to_dict(p) for p in products]
     specs_by_category = await load_specs_by_category(db, product_dicts, platform)
 
+    # Коммит 10: бесплатный лимит (uzum) — до генерации; списание — после
+    # успешной сборки (синхронный путь здесь, Celery-путь — в самой задаче)
+    await asyncio.to_thread(export_quota.check_quota, current_user.id, platform, product_dicts)
+
     t0 = time.perf_counter()
     data, filename = await run_xlsx_via_celery_or_thread(
         product_dicts=product_dicts,
@@ -93,6 +110,8 @@ async def export_xlsx_v2(
         user_id=current_user.id,
         force_celery=use_celery,
     )
+
+    await asyncio.to_thread(export_quota.consume_quota, current_user.id, platform, product_dicts)
 
     stats_repo.record(
         user_id=current_user.id,
@@ -132,6 +151,7 @@ async def start_async_xlsx_export(
     Постановка генерации тяжёлого XLSX/ZIP файла в выделенную очередь Celery `xlsx_export`.
     Возвращает task_id для отслеживания прогресса и скачивания через /export/tasks/{task_id}/download.
     """
+    _guard_platform_enabled(platform)
     if not status or status not in _ALLOWED_STATUSES:
         status = "success"
 
@@ -142,6 +162,10 @@ async def start_async_xlsx_export(
 
     product_dicts = [product_to_dict(p) for p in products]
     specs_by_category = await load_specs_by_category(db, product_dicts, platform)
+
+    # Коммит 10: лимит проверяем до постановки; списывает сама задача после
+    # успешной генерации (см. tasks/export_tasks.py)
+    await asyncio.to_thread(export_quota.check_quota, current_user.id, platform, product_dicts)
 
     task = generate_xlsx_export_task.apply_async(
         args=[product_dicts, specs_by_category, platform, current_user.id],

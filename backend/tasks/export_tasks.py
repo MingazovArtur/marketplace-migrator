@@ -16,9 +16,7 @@ EXPORTS_DIR = Path("/app/media/exports")
 EXPORTS_TTL_SEC = 24 * 3600
 
 
-def _cleanup_old_exports(
-    exports_dir: Path | None = None, ttl_sec: int = EXPORTS_TTL_SEC
-) -> int:
+def _cleanup_old_exports(exports_dir: Path | None = None, ttl_sec: int = EXPORTS_TTL_SEC) -> int:
     """
     Ленивая чистка каталога экспортов (R30, С-7 ревью): удаляет файлы
     старше ttl_sec, возвращает число удалённых.
@@ -42,9 +40,7 @@ def _cleanup_old_exports(
             except OSError as e:
                 logger.warning(f"🧹 Чистка: не удалось удалить {entry.name}: {e}")
         if removed:
-            logger.info(
-                f"🧹 Чистка экспортов: удалено {removed} файлов старше {ttl_sec // 3600} ч"
-            )
+            logger.info(f"🧹 Чистка экспортов: удалено {removed} файлов старше {ttl_sec // 3600} ч")
         return removed
     except OSError as e:
         logger.warning(f"🧹 Чистка экспортов пропущена: {e}")
@@ -91,6 +87,16 @@ def generate_xlsx_export_task(
         file_path = _ensure_exports_dir() / f"{self.request.id}_{filename}"
         with open(file_path, "wb") as f:
             f.write(data)
+
+        # Коммит 10: списание бесплатного лимита — только после успешной
+        # генерации и записи файла (ошибка не тратит лимит). Дедуп пар
+        # (товар, площадка) — повторные выгрузки того же месяца бесплатны.
+        try:
+            from services import export_quota
+
+            export_quota.consume_quota(user_id, platform, products)
+        except Exception as e:  # noqa: BLE001 — квота не роняет готовый экспорт
+            logger.warning(f"quota consume failed (user={user_id}, {platform}): {e}")
 
         # R30 (С-7): заодно подметаем просроченные файлы (ленивая чистка без beat)
         _cleanup_old_exports()

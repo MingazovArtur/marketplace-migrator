@@ -29,6 +29,26 @@ const PublicDemoPage = ({ onOpenAuth, onDemoTour }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* Коммит 10 (Uzum): заход с SEO-страницы по waitlist-кнопке
+   * (?utm_campaign=…&waitlist=uzum) — фиксируем спрос на «перенос под ключ».
+   * Beacon fire-and-forget: отказ сети/бэкенда молча игнорируем. */
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('waitlist') === 'uzum') {
+        import('../../api/public')
+          .then(({ publicApi }) =>
+            publicApi.sendEvent('uzum_waitlist', {
+              props: { utm_campaign: params.get('utm_campaign') || '' },
+            }),
+          )
+          .catch(() => {});
+      }
+    } catch {
+      /* нет URLSearchParams (старый браузер) — не метрика */
+    }
+  }, []);
+
   return (
     <div className="pub-demo-page">
       {/* S1 parsing: прогресс + расшифровка кодов ошибок */}

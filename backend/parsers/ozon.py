@@ -3,10 +3,7 @@
 Объединяет логику из file_parser.py, ozon_parser.py и ozon_import_parser.py.
 """
 
-import io
 import logging
-
-import openpyxl
 
 from .base import BaseFileParser, ParseResult
 from .tables import MAX_TABLE_ROWS, open_safe_workbook

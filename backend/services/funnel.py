@@ -55,6 +55,9 @@ CLIENT_EVENT_WHITELIST = frozenset(
         "preview_view",
         "gate_click",
         "register_from_public",
+        # Коммит 10 (Uzum): спрос на «перенос под ключ» с SEO-страниц Uzum —
+        # измеряем и после запуска бесплатных лимитов (waitlist-блок на страницах)
+        "uzum_waitlist",
     }
 )
 

@@ -52,6 +52,7 @@ def test_parsers_facade_reexport():
 
 
 def test_registry_seven_platforms():
+    # Коммит 10: восьмая площадка — uzum (официальный .xlsm-шаблон Uzum Market)
     assert set(from_registry_parsers) == {
         "ozon",
         "magnit",
@@ -60,11 +61,17 @@ def test_registry_seven_platforms():
         "megamarket",
         "holodilnik",
         "aliexpress",
+        "uzum",
     }
     # подклассы Smart-парсера наследуют универсальную логику
     assert issubclass(pkg.MegamarketFileParser, from_smart)
     assert issubclass(pkg.HolodilnikFileParser, from_smart)
     assert issubclass(pkg.AliexpressFileParser, from_smart)
+    # uzum — специфичный парсер эталонного шаблона (не Smart)
+    from parsers.uzum import UzumFileParser
+
+    assert issubclass(UzumFileParser, BaseFileParser)
+    assert not issubclass(UzumFileParser, from_smart)
     # все парсеры — BaseFileParser
     assert all(issubclass(cls, BaseFileParser) for cls in from_registry_parsers.values())
 

@@ -55,6 +55,8 @@ async def public_config(request: Request, response: Response):
             {"id": p, "name": cfg["name"], "color": cfg["color"]}
             for p, cfg in PLATFORM_CONFIG.items()
             if p in Platform.all_values()
+            # Коммит 10: uzum под фича-флагом (выкл = не предлагаем как цель)
+            and (p != "uzum" or settings.UZUM_ENABLED)
         ],
         "sample_platforms": list(SAMPLE_PLATFORMS),
         "free_sku": settings.PUBLIC_FREE_SKU,

@@ -27,6 +27,7 @@ from services.xlsx_generator.common import _slug
 from services.xlsx_generator.megamarket import build_megamarket_workbook
 from services.xlsx_generator.ozon import build_ozon_workbook
 from services.xlsx_generator.simple import build_simple_workbook
+from services.xlsx_generator.uzum import build_uzum_workbook
 from services.xlsx_generator.yandex import build_yandex_workbook
 
 __all__ = [
@@ -36,6 +37,7 @@ __all__ = [
     "build_simple_workbook",
     "build_aliexpress_workbook",
     "build_megamarket_workbook",
+    "build_uzum_workbook",
 ]
 
 
@@ -64,6 +66,29 @@ def generate_export(products: list, specs_by_category: dict, platform: str):
         buf = io.BytesIO()
         wb.save(buf)
         return buf.getvalue(), "yandex_market_assortment.xlsx"
+
+    # Uzum Market (Коммит 10): официальный .xlsm-шаблон — один файл = одна
+    # категория (требование шаблона), поэтому группируем по категориям и
+    # собираем каждую группу в отдельный .xlsm (несколько категорий → ZIP).
+    if platform == "uzum":
+        groups = {}
+        for p in products:
+            cat = p.get("mapped_category") or p.get("category") or ""
+            groups.setdefault(cat, []).append(p)
+
+        files = []
+        for cat, prods in groups.items():
+            slug = _slug(cat or "no_category")
+            files.append((f"uzum_{slug}", build_uzum_workbook(prods)))
+
+        if len(files) == 1:
+            return files[0][1], f"{files[0][0]}.xlsm"
+
+        zipbuf = io.BytesIO()
+        with zipfile.ZipFile(zipbuf, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data in files:
+                z.writestr(f"{name}.xlsm", data)
+        return zipbuf.getvalue(), f"uzum_export_{len(files)}_categories.zip"
 
     groups = {}
     for p in products:

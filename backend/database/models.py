@@ -451,3 +451,49 @@ class ProductEvent(Base):
     )
     ip_hash = Column(String(16), nullable=True)
     props = Column(JSON, default=dict)
+
+
+class ExportQuotaUsage(Base):
+    """Агрегат бесплатного лимита выгрузок: (user_id, month) → sku_count.
+
+    Коммит 10 (Uzum): счётчик уникальных SKU, списанных за календарный
+    месяц (ключ 'YYYY-MM', UTC). Дедуп пар (товар, площадка) — в
+    ExportQuotaItem; эта таблица — быстрое чтение «сколько уже израсходовано».
+    Коммит 11 (Kaspi) сделает измерение пер-площадочным (platform-колонка).
+    """
+
+    __tablename__ = "export_quota_usage"
+    __table_args__ = (UniqueConstraint("user_id", "month", name="uq_export_quota_usage"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # 'YYYY-MM' — календарный месяц действия лимита
+    month = Column(String(7), nullable=False, index=True)
+    sku_count = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ExportQuotaItem(Base):
+    """Журнал списаний квоты: пара (товар, площадка) в месяце — один раз.
+
+    Повторная выгрузка того же товара на ту же площадку в том же месяце
+    не списывает лимит (UNIPLE-индекс — защита и от гонок параллельных
+    выгрузок: проигравший INSERT ловим как IntegrityError).
+    """
+
+    __tablename__ = "export_quota_items"
+    __table_args__ = (
+        UniqueConstraint("user_id", "month", "platform", "product_id", name="uq_export_quota_item"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    month = Column(String(7), nullable=False, index=True)
+    # площадка списания ('uzum'; Коммит 11 добавит 'kaspi')
+    platform = Column(String(20), nullable=False, index=True)
+    product_id = Column(Integer, nullable=False, index=True)
+    created_at = Column(DateTime, default=utcnow, index=True)

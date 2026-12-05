@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 # универсального SmartMarketplaceParser (Мегамаркет/Холодильник/AliExpress
 # понимают почти любую таблицу — на равном счёте выигрывает специфичный)
 _SPECIFIC_PARSERS = ("ozon", "wildberries", "yandex", "magnit")
-_SMART_PARSERS = ("megamarket", "holodilnik", "aliexpress")
+_SMART_PARSERS = ("megamarket", "holodilnik", "aliexpress", "uzum")
 
 # Маркеры шапки, характерные для площадки: псевдонимы колонок у парсеров
 # пересекаются (find_column ищет и частичные совпадения), и файл Яндекса с
@@ -66,6 +66,8 @@ _HEADER_MARKERS: dict[str, tuple[str, ...]] = {
     "megamarket": ("код товара продавца",),
     "aliexpress": ("seller sku id",),
     "holodilnik": ("штрихкод (ean-13)",),
+    # Коммит 10: «Группировка SKU» + «ИКПУ» — уникальные колонки шаблона Uzum
+    "uzum": ("группировка sku", "икпу"),
 }
 _MARKER_BONUS = 5
 
@@ -448,6 +450,15 @@ def validate_upload(filename: str | None, contents: bytes) -> str:
         )
 
     name = (filename or "").lower()
+    if name.endswith(".xlsm"):
+        # XLSM (шаблон Uzum с VBA-макросами) — тот же ZIP/OOXML, подпись PK
+        if not contents.startswith(b"PK\x03\x04"):
+            raise _public_error(
+                "UNSUPPORTED_FORMAT",
+                400,
+                "Файл не является XLSM-таблицей (подпись ZIP не найдена)",
+            )
+        return "xlsx"
     if name.endswith(".xlsx"):
         # XLSX — это ZIP-архив: сигнатура PK\x03\x04. Текст/EXE с расширением
         # .xlsx здесь отсеивается до openpyxl (его ошибки невнятны)
@@ -634,6 +645,37 @@ _ISSUE_CODES: tuple[tuple[str, str, str, str], ...] = (
         "Запросите GTIN-штрихкод в личном кабинете площадки",
     ),
     ("weight", "Вес не указан", "WEIGHT_MISSING", "Укажите вес и габариты товара"),
+    # Коммит 10 (Uzum): специфичные поля официального шаблона Uzum
+    (
+        "okpd_code",
+        "ИКПУ",
+        "IKPU_MISSING",
+        "Найдите код ИКПУ товара в каталоге tasnif.soliq.uz и добавьте в карточку",
+    ),
+    (
+        "country",
+        "Страна производства не указана",
+        "COUNTRY_MISSING",
+        "Добавьте страну производства (обычно указана на упаковке)",
+    ),
+    (
+        "package",
+        "Габариты упаковки не указаны",
+        "DIMS_MISSING",
+        "Укажите высоту/ширину/длину упаковки в миллиметрах",
+    ),
+    (
+        "name",
+        "узбекского текста",
+        "UZ_TEXT_MISSING",
+        "Переведите название и описание на узбекский — или в выгрузку пойдёт русский текст",
+    ),
+    (
+        "category",
+        "фильтры категории Uzum",
+        "UZUM_FILTERS_MANUAL",
+        "Фильтры категории заполните в кабинете Uzum после загрузки файла",
+    ),
 )
 
 
@@ -958,6 +1000,14 @@ def validate_target(target: str) -> str:
             "VALIDATION_ERROR",
             400,
             f"Неизвестная целевая площадка: {target!r}. Доступные: {Platform.all_values()}",
+        )
+    # Коммит 10: фича-флаг uzum — выкл = не предлагаем как цель (парсинг
+    # uzum-файлов как ИСТОЧНИКА при этом работает)
+    if target == "uzum" and not settings.UZUM_ENABLED:
+        raise _public_error(
+            "VALIDATION_ERROR",
+            400,
+            "Площадка 'uzum' временно недоступна — попробуйте позже",
         )
     return target
 

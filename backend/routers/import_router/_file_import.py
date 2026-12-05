@@ -62,8 +62,16 @@ async def import_from_file(
         raise HTTPException(status_code=400, detail="Файл не выбран")
 
     fname_lower = file.filename.lower()
-    if not (fname_lower.endswith(".csv") or fname_lower.endswith(".xlsx")):
-        raise HTTPException(status_code=400, detail="Поддерживаются только файлы .csv и .xlsx")
+    # .xlsm (официальный шаблон Uzum с VBA-макросами) — тот же OOXML,
+    # парсится как xlsx (Коммит 10)
+    if not (
+        fname_lower.endswith(".csv")
+        or fname_lower.endswith(".xlsx")
+        or fname_lower.endswith(".xlsm")
+    ):
+        raise HTTPException(
+            status_code=400, detail="Поддерживаются только файлы .csv, .xlsx и .xlsm"
+        )
     file_type = "csv" if fname_lower.endswith(".csv") else "xlsx"
 
     # ---------- Парсинг ----------

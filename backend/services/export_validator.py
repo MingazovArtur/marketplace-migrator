@@ -4,6 +4,7 @@
 """
 
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,9 @@ VALIDATION_RULES = {
     "megamarket": {"name_max": 200, "desc_max": 3000, "photos_min": 1, "photos_max": 10},
     "holodilnik": {"name_max": 255, "desc_max": 3000, "photos_min": 1, "photos_max": 10},
     "aliexpress": {"name_max": 255, "desc_max": 5000, "photos_min": 1, "photos_max": 15},
+    # Uzum (Коммит 10): шаблон не публикует лимиты длины — берём безопасные
+    # консервативные границы; фото до 5 МБ JPEG/PNG/WebP, первое — главное.
+    "uzum": {"name_max": 255, "desc_max": 5000, "photos_min": 1, "photos_max": 15},
 }
 
 FORBIDDEN_PHOTO_HOSTS = ("disk.yandex.", "yadi.sk", "drive.google.", "dropbox.com")
@@ -47,8 +51,8 @@ def validate_product(product: dict, platform: str) -> list[dict]:
     # Фото
     photos = [str(u).strip() for u in (product.get("photos") or []) if str(u).strip()]
     if len(photos) < rules["photos_min"]:
-        # Для Мегамаркета и AliExpress отсутствие главного фото блокирует загрузку шаблона
-        lvl = "error" if platform in ("megamarket", "aliexpress") else "warning"
+        # Для Мегамаркета, AliExpress и Uzum отсутствие главного фото блокирует загрузку шаблона
+        lvl = "error" if platform in ("megamarket", "aliexpress", "uzum") else "warning"
         issues.append(
             {
                 "field": "photos",
@@ -129,13 +133,141 @@ def validate_product(product: dict, platform: str) -> list[dict]:
                 }
             )
 
+    # Специфичные проверки Uzum Market (Коммит 10) — по официальному шаблону:
+    # обязательные ИКПУ/страна/вес/габариты/фото, UZ-поля с фолбэком на RU
+    if platform == "uzum":
+        from services.xlsx_generator.uzum import IKPU_RE, country_of, ikpu_of
+
+        # ИКПУ — классификатор tasnif.soliq.uz, без него кабинет отклоняет файл
+        ikpu = ikpu_of(product)
+        if not ikpu:
+            issues.append(
+                {
+                    "field": "okpd_code",
+                    "level": "error",
+                    "message": (
+                        "ИКПУ не указан — Uzum требует код из классификатора "
+                        "tasnif.soliq.uz (16–18 цифр). Найдите товар в каталоге "
+                        "и добавьте код в карточку"
+                    ),
+                }
+            )
+        elif not IKPU_RE.match(ikpu):
+            issues.append(
+                {
+                    "field": "okpd_code",
+                    "level": "error",
+                    "message": (
+                        f"ИКПУ «{ikpu[:24]}» не похож на код классификатора "
+                        "tasnif.soliq.uz (ожидается 16–18 цифр)"
+                    ),
+                }
+            )
+
+        # Страна производства — обязательное поле шаблона
+        if not country_of(product):
+            issues.append(
+                {
+                    "field": "country",
+                    "level": "error",
+                    "message": "Страна производства не указана — обязательное поле шаблона Uzum",
+                }
+            )
+
+        # Вес и габариты — обязательны (логистика Uzum), граммы/миллиметры
+        wg = product.get("package_weight_grams") or product.get("weight_grams")
+        if not wg or float(wg) <= 0:
+            issues.append(
+                {
+                    "field": "weight",
+                    "level": "error",
+                    "message": "Вес не указан — Uzum требует вес в граммах (в упаковке)",
+                }
+            )
+        dims_missing = [
+            label
+            for label, v in (
+                ("высота", product.get("package_height_mm")),
+                ("ширина", product.get("package_width_mm")),
+                ("длина", product.get("package_length_mm")),
+            )
+            if not v or float(v) <= 0
+        ]
+        if dims_missing:
+            issues.append(
+                {
+                    "field": "package",
+                    "level": "error",
+                    "message": (
+                        "Габариты упаковки не указаны (мм) — Uzum требует "
+                        f"высоту/ширину/длину; не заполнено: {', '.join(dims_missing)}"
+                    ),
+                }
+            )
+
+        # Фото — обязательны, как у Мегамаркета/AliExpress (без фото файл не примут)
+        # (базовая проверка photos_min уже сработала уровнем error для uzum
+        # через rules — тут только формат главного фото)
+        photos = [str(u).strip() for u in (product.get("photos") or []) if str(u).strip()]
+        bad_ext = [u for u in photos if not re.search(r"\.(jpe?g|png|webp)(\?|$)", u.lower())]
+        if photos and len(bad_ext) == len(photos):
+            issues.append(
+                {
+                    "field": "photos",
+                    "level": "warning",
+                    "message": (
+                        "Ссылки на фото без .jpg/.png/.webp — Uzum принимает только "
+                        "JPEG, PNG и WebP до 5 МБ (1080×1440)"
+                    ),
+                }
+            )
+
+        # UZ-поля: генератор подставит RU-текст — честно предупреждаем
+        attrs = {str(a.get("name", "")).strip().lower() for a in (product.get("attributes") or [])}
+        uz_missing = [
+            label
+            for label, key in (("название", "название uz"), ("описание", "описание uz"))
+            if key not in attrs
+        ]
+        if uz_missing:
+            issues.append(
+                {
+                    "field": "name",
+                    "level": "warning",
+                    "message": (
+                        "Нет узбекского текста (" + ", ".join(uz_missing) + ") — "
+                        "в выгрузку подставится русский; переведите для витрины UZ"
+                    ),
+                }
+            )
+
+        # Фильтры категории: подгружаются макросом шаблона при загрузке в кабинет —
+        # заполняются вручную после загрузки (предупреждение, не блокировка).
+        # Блокирующую проверку «категория не указана» делает общий блок ниже.
+        if product.get("mapped_category") or product.get("category"):
+            issues.append(
+                {
+                    "field": "category",
+                    "level": "warning",
+                    "message": (
+                        "Обязательные фильтры категории Uzum заполните в кабинете "
+                        "после загрузки (макрос шаблона подгрузит список)"
+                    ),
+                }
+            )
+
+        # Штрихкод: EAN-13/UPC-A; занятый/невалидный код Uzum заменит своим —
+        # предупреждение не нужно, пустое поле легально (инструкция п. 8)
+
     # Описание
     if not (product.get("description") or "").strip():
-        issues.append({"field": "description", "level": "warning", "message": "Пустое описание"})
+        level = "error" if platform == "uzum" else "warning"
+        issues.append({"field": "description", "level": level, "message": "Пустое описание"})
 
     # Категория
     if not (product.get("mapped_category") or product.get("category")):
-        issues.append({"field": "category", "level": "warning", "message": "Категория не указана"})
+        level = "error" if platform == "uzum" else "warning"
+        issues.append({"field": "category", "level": level, "message": "Категория не указана"})
 
     return issues
 

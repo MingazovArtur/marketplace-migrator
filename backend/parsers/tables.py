@@ -202,11 +202,18 @@ def _assert_xlsx_size_safe(content: bytes) -> None:
             total = sum(info.file_size for info in zf.infolist())
     except zipfile.BadZipFile as e:
         raise ValueError(f"Файл не является корректным XLSX (zip): {e}") from e
-    limit = MAX_XLSX_UNCOMPRESSED_MB * 1024 * 1024
+    # Коммит 10: лимит вынесен в конфиг (XLSX_UNCOMPRESSED_MAX_BYTES);
+    # модульная константа остаётся дефолтом для запусков без Settings.
+    try:
+        from core.config import settings as _settings
+
+        limit = int(_settings.XLSX_UNCOMPRESSED_MAX_BYTES)
+    except Exception:  # pragma: no cover — конфиг недоступен (изоляция парсера)
+        limit = MAX_XLSX_UNCOMPRESSED_MB * 1024 * 1024
     if total > limit:
         raise ValueError(
             f"Файл разворачивается в {total / (1024 * 1024):.0f} МБ — "
-            f"превышен потолок несжатого объёма {MAX_XLSX_UNCOMPRESSED_MB} МБ. "
+            f"превышен потолок несжатого объёма {limit // (1024 * 1024)} МБ. "
             "Файл похож на архив-бомбу; разделите его на части"
         )
 
@@ -253,7 +260,10 @@ class ExcelBook:
         return False
 
     def parse(
-        self, sheet_name=None, header: int | None = 0, nrows: int | None = None,
+        self,
+        sheet_name=None,
+        header: int | None = 0,
+        nrows: int | None = None,
         max_rows: int | None = MAX_TABLE_ROWS,
     ) -> Table:
         ws = self._wb[sheet_name] if sheet_name is not None else self._wb[self.sheet_names[0]]
@@ -308,7 +318,9 @@ class ExcelBook:
 
 
 def read_excel_table(
-    content: bytes, sheet_name=None, header: int | None = 0,
+    content: bytes,
+    sheet_name=None,
+    header: int | None = 0,
     max_rows: int | None = MAX_TABLE_ROWS,
 ) -> Table:
     """XLSX -> Table одним вызовом (первый лист по умолчанию)."""
