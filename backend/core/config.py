@@ -217,6 +217,11 @@ class Settings(BaseSettings):
                 raise ValueError(msg)
             logger.warning(msg)
 
+        # Пояснение: проверка "production + плейсхолдеры" остаётся здесь
+        # (а не в ensure_production_security), потому что с CHANGE_ME не
+        # работает ни один процесс — включая коннект alembic к БД по
+        # DATABASE_URL; гейтить это нужно на входе везде.
+
         # 2) Подсказка на типовую ошибку compose: БД создаётся с POSTGRES_PASSWORD,
         #    а бэкенд подключается по паролю из DATABASE_URL — при рассинхроне
         #    подключение падает на runtime невнятной ошибкой аутентификации
@@ -229,21 +234,13 @@ class Settings(BaseSettings):
                     "ошибкой аутентификации."
                 )
 
-        if self.ENVIRONMENT == "production" and self.SECRET_KEY == DEV_SECRET_FALLBACK:
-            raise ValueError(
-                "ENVIRONMENT=production, но SECRET_KEY (или JWT_SECRET) не задан. "
-                "Укажите SECRET_KEY в .env или переменной окружения."
-            )
-        # R44 (F3 ревью): прод работает за HTTPS (deploy/https) — кука без
-        # Secure уезжает на http-запросах до редиректа 301. Fail-fast, чтобы
-        # забытый .env-флаг не разворачивался молча (чеклист HTTPS-GO-LIVE
-        # требовал его руками — теперь гейтит валидатор).
-        if self.ENVIRONMENT == "production" and not self.COOKIE_SECURE:
-            raise ValueError(
-                "ENVIRONMENT=production требует COOKIE_SECURE=true: сайт работает "
-                "за HTTPS, кука без флага Secure отправляется и по http до "
-                "редиректа. Добавьте COOKIE_SECURE=true в .env."
-            )
+        # R44 → R50: гейты "прод без SECRET_KEY" и "прод без COOKIE_SECURE"
+        # переехали из model_validator в ensure_production_security():
+        # Settings импортируют ВСЕ процессы (alembic-миграции, celery-воркеры,
+        # CLI-скрипты), а куки и JWT-подпись — прерогатива HTTP-приложения.
+        # Гейт в конструкторе блокировал миграции БД при кривом .env и
+        # усугублял аварию (нельзя накатить фикс-миграцию). Теперь fail-fast
+        # происходит только при старте main.py.
         if self.SECRET_KEY == DEV_SECRET_FALLBACK:
             logger.warning("⚠️ Используется DEV-значение SECRET_KEY. Задайте SECRET_KEY в .env!")
         return self
@@ -256,6 +253,39 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+
+def ensure_production_security(s: "Settings | None" = None) -> None:
+    """Fail-fast гейты прода — вызывает ТОЛЬКО точка входа HTTP-приложения.
+
+    R50: раньше оба гейта жили в model_validator Settings и срабатывали
+    при любом импорте core.config — первым падал one-shot сервис migrate
+    (alembic), блокируя depends_on весь стек: миграции БД и celery-воркеры
+    не раздают HTTP, куки и JWT им не нужны, но не могли стартовать из-за
+    флагов HTTP-безопасности. Теперь:
+
+      * migrate / celery / CLI — работают с любым .env (миграцию можно
+        накатить даже посреди инцидента с конфигом);
+      * main.py — fail-fast ДО приёма трафика: прод без секретов и без
+        Secure-кук не стартует (R44/F3, чеклист HTTPS-GO-LIVE).
+    """
+    cfg = s if s is not None else settings
+    if cfg.ENVIRONMENT != "production":
+        return
+    if cfg.SECRET_KEY == DEV_SECRET_FALLBACK:
+        raise RuntimeError(
+            "ENVIRONMENT=production, но SECRET_KEY (или JWT_SECRET) не задан. "
+            "Укажите SECRET_KEY в .env или переменной окружения."
+        )
+    # R44 (F3 ревью): прод работает за HTTPS (deploy/https) — кука без
+    # Secure уезжает на http-запросах до редиректа 301. Fail-fast, чтобы
+    # забытый .env-флаг не разворачивался молча.
+    if not cfg.COOKIE_SECURE:
+        raise RuntimeError(
+            "ENVIRONMENT=production требует COOKIE_SECURE=true: сайт работает "
+            "за HTTPS, кука без флага Secure отправляется и по http до "
+            "редиректа. Добавьте COOKIE_SECURE=true в .env."
+        )
 
 
 def ensure_data_dirs() -> None:

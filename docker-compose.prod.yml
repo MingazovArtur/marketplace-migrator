@@ -70,6 +70,10 @@ services:
       - .env
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-production}
+      # R50: secure-by-default — если флаг забыли в .env, compose сам
+      # подставляет true (прод за HTTPS, см. deploy/https); явное
+      # COOKIE_SECURE=false из .env уважается (интерполяция читает .env).
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}

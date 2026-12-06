@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from core.config import ensure_data_dirs, settings
+from core.config import ensure_data_dirs, ensure_production_security, settings
 from core.error_handler import register_exception_handlers, set_cors_origins
 from core.logging_config import configure_logging, request_id_var
 from core.platforms import PLATFORM_CONFIG, Platform
@@ -60,6 +60,12 @@ from services.admin_bootstrap import bootstrap_initial_admin
 # при уже настроенном root (pytest/gunicorn) — no-op
 configure_logging()
 logger = logging.getLogger(__name__)
+
+# R50: fail-fast гейты прода (SECRET_KEY, COOKIE_SECURE) — здесь, а не в
+# model_validator Settings: миграции/celery импортируют core.config и не
+# должны блокироваться HTTP-флагами. Этот вызов — единственная точка,
+# где "небезопасный прод" отказывается стартовать (до приёма трафика).
+ensure_production_security()
 
 
 def _init_sentry() -> None:
