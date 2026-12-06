@@ -42,6 +42,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { renderRedirectArtifact } from './redirect-script.mjs';
+import { renderWaitlistArtifact } from './waitlist-script.mjs';
 import { renderPage } from './layout.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)); // frontend/tools/seo
@@ -66,6 +67,13 @@ const REDIRECT_FILE = join(FRONTEND, 'public', 'legacy-redirect.js');
 // «сгенерированная» не могут разъехаться молча: CI-шаг с git diff ловит
 // дрифт, локально — vitest-тест redirect-map.drift.test.mjs.
 writeFileSync(REDIRECT_FILE, REDIRECT_ARTIFACT);
+
+/* Коммит 16.1: артефакт обработчика pack-формы (те же инварианты:
+ * единственный источник — tools/seo/waitlist-script.mjs, дрифт ловит
+ * CI-шаг git diff по public/ и vitest-тест konstruktor-seo.drift.test.mjs) */
+const WAITLIST_ARTIFACT = renderWaitlistArtifact();
+const WAITLIST_FILE = join(FRONTEND, 'public', 'seo-waitlist.js');
+writeFileSync(WAITLIST_FILE, WAITLIST_ARTIFACT);
 
 /* ---------- Гейт 1: pages.json ---------- */
 
@@ -187,6 +195,14 @@ written.push('favicon.svg');
 // раздачи (SPA из /app/ ссылается на тот же абсолютный путь).
 cpSync(REDIRECT_FILE, join(OUT, 'legacy-redirect.js'));
 written.push('legacy-redirect.js');
+
+// Коммит 16.1 (фикс ревью): артефакт pack-формы — тоже в корень dist-seo:
+// /pricing подключает его абсолютным путём /seo-waitlist.js, а без копии
+// сюда nginx отдавал бы 404 и форма деградировала до нативного POST (405).
+// Инвариант «в dist-seo лежит ровно тот же артефакт» гейтит
+// konstruktor-seo.drift.test.mjs.
+cpSync(WAITLIST_FILE, join(OUT, 'seo-waitlist.js'));
+written.push('seo-waitlist.js');
 
 console.log(`SEO build: ${SITE_URL} → dist-seo/ (${written.join(', ')})`);
 console.log(

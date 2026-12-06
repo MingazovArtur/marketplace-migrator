@@ -86,11 +86,18 @@ def assert_export_task_owner(task_id: str, current_user: User) -> None:
 
     # Ключа нет (Redis чистился или задача создана до этого патча):
     # для завершённых задач проверяем user_id, который воркер кладёт в результат.
-    res = celery_app.AsyncResult(task_id)
-    if res.ready() and res.successful() and isinstance(res.result, dict):
-        owner_id = res.result.get("user_id")
-        if owner_id is not None and str(owner_id) == str(current_user.id):
-            return
+    # Аудит R51-2 (фикс ревью): result backend — тот же Redis; при полностью
+    # лежащем Redis res.ready() поднимал ConnectionError и эндпоинт отдавал
+    # 500. Fail-closed 404: без возможности проверить владельца задача
+    # «не существует», без раскрытия деталей инфраструктуры.
+    try:
+        res = celery_app.AsyncResult(task_id)
+        if res.ready() and res.successful() and isinstance(res.result, dict):
+            owner_id = res.result.get("user_id")
+            if owner_id is not None and str(owner_id) == str(current_user.id):
+                return
+    except Exception as e:  # noqa: BLE001 — инфраструктура лежит → fail-closed
+        logger.warning(f"Result backend недоступен при проверке владельца {task_id}: {e}")
 
     raise HTTPException(status_code=404, detail="Задача не найдена")
 

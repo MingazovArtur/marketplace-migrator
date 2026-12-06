@@ -32,6 +32,9 @@ class CategoryService:
 
     def __init__(self):
         self._cache = {}  # Кэш категорий по платформам
+        # Аудит R51-1: реестр площадок конечен (~8) — потолок с запасом;
+        # см. очистку в get_categories
+        self._CACHE_MAX = 64
 
     # =====================================================================
     # ПУБЛИЧНЫЕ МЕТОДЫ
@@ -46,6 +49,13 @@ class CategoryService:
 
         if not force_refresh and cache_key in self._cache:
             return self._cache[cache_key]
+
+        # Аудит R51-1: потолок in-memory кэша. Площадок в реестре 8 — если
+        # записей стало больше (мусорные ключи от старых версий роутера,
+        # вызовы сервиса с произвольной строкой), самый старый мусор
+        # вытесняем целиком: кэш справочный, перечитается из БД за секунды.
+        if len(self._cache) >= self._CACHE_MAX:
+            self._cache.clear()
 
         # Пытаемся получить из БД
         categories = load_categories_from_db(platform)

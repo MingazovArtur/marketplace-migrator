@@ -38,12 +38,38 @@ from routers.export._support import (
 )
 from routers.export._xlsx_dispatch import run_xlsx_via_celery_or_thread
 from services import export_quota
+from services import funnel as funnel_service
 from tasks import generate_xlsx_export_task, get_progress
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _ALLOWED_STATUSES = ("success", "pending", "processing", "error", "all")
+
+
+def _constructor_cards_count(products: list) -> int:
+    """Коммит 16.1: сколько из выгружаемых товаров — карточки конструктора.
+
+    Признак — непустой JSON-столбец Product.constructor (Коммит 16: claim
+    анонимной сессии / POST /cards пишут туда метаданные карточки). Считаем
+    по ORM-объектам: в product_dicts признака нет (экспортному генератору
+    он не нужен).
+    """
+    return sum(1 for p in products if getattr(p, "constructor", None))
+
+
+def _emit_constructor_export(platform: str, cards: int, user: User) -> None:
+    """Воронка «собрал → выгрузил» (Коммит 16.1): одно событие на выгрузку.
+
+    Fire-and-forget: funnel.emit сам проглатывает ошибки БД — экспорт
+    уже успешен, метрика не должна его ронять. credits: 0 — карточки
+    конструктора собираются бесплатно (лимит живёт в сессии, не в квотах).
+    """
+    funnel_service.emit(
+        "constructor_export",
+        user=user,
+        props={"platform": platform, "cards": cards, "credits": 0},
+    )
 
 
 def _guard_platform_enabled(platform: str) -> None:
@@ -130,6 +156,11 @@ async def export_xlsx_v2(
     # ✅ v4: пометить выгруженные товары (для последующих «только изменённые»)
     await mark_exported(db, [p["id"] for p in product_dicts], platform)
 
+    # Коммит 16.1: выгрузка включает карточки конструктора — замыкаем воронку
+    constructor_cards = _constructor_cards_count(products)
+    if constructor_cards:
+        await asyncio.to_thread(_emit_constructor_export, platform, constructor_cards, current_user)
+
     return Response(
         content=data,
         media_type=media,
@@ -170,6 +201,7 @@ async def start_async_xlsx_export(
 
     task = generate_xlsx_export_task.apply_async(
         args=[product_dicts, specs_by_category, platform, current_user.id],
+        kwargs={"constructor_cards": _constructor_cards_count(products)},
         queue="xlsx_export",
     )
     # IDOR-защита (В-2): привязываем task_id к владельцу

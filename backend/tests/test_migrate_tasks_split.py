@@ -264,7 +264,7 @@ def test_single_task_success_flow(monkeypatch):
 
     res = single_mod.migrate_product_task.apply(args=(1, "ozon", 7), throw=True).get()
 
-    assert res == {"status": "completed", "product_id": 1}
+    assert res == {"status": "completed", "product_id": 1, "user_id": 7}  # R51-2: fallback владельца
     final = repo.updates[-1][1]
     assert final["status"] == "success"
     assert final["price"] == 1500.0  # 1000 × 1.5 (PRICE_RULES)

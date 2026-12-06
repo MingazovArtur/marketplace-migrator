@@ -398,7 +398,8 @@ const TemplatesPage = ({ onNotify }) => {
                   <th>Назначение / Категория</th>
                   <th>Файл</th>
                   <th>Столбцов</th>
-                  <th>Кто загрузил</th>
+                  {/* Аудит R51-7: «Кто загрузил» убрано — бэкенд больше не
+                      раскрывает логин админа в пользовательских ответах */}
                   <th>Дата загрузки</th>
                   <th style={{ textAlign: 'right' }}>Действия</th>
                 </tr>
@@ -426,7 +427,6 @@ const TemplatesPage = ({ onNotify }) => {
                       </td>
                       <td style={{ fontFamily: 'monospace', fontSize: '0.82rem' }}>{t.file}</td>
                       <td>{t.columns ?? '—'}</td>
-                      <td>{t.uploaded_by || '—'}</td>
                       <td>{formatDate(t.uploaded_at)}</td>
                       <td style={{ textAlign: 'right' }}>
                         <div className="row-actions">

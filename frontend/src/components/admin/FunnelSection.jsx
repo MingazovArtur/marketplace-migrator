@@ -29,6 +29,13 @@ const EVENT_LABELS = {
   public_claim_ok: 'переносы в аккаунт',
   public_claim_repeat: 'повторные claim',
   public_claim_fail: 'ошибки claim',
+  // Коммит 16/16.1: конструктор карточки + спрос на паки
+  constructor_session_start: 'сессии конструктора',
+  constructor_card_created: 'карточки собраны',
+  constructor_export: 'выгрузки конструктора',
+  constructor_claim_ok: 'переносы карточек',
+  pack_waitlist: 'заявки на паки',
+  uzum_waitlist: 'заявки Uzum под ключ',
 };
 
 const CONVERSIONS = [
@@ -39,6 +46,17 @@ const CONVERSIONS = [
   },
   { key: 'preview_to_gate', label: 'превью → гейт', hint: 'дошёл до кнопки скачивания' },
   { key: 'gate_to_claim', label: 'гейт → перенос', hint: 'зарегистрировался и забрал товары' },
+  // Коммит 16.1: воронка конструктора «зашёл с SEO → собрал → выгрузил»
+  {
+    key: 'constructor_session_to_card',
+    label: 'конструктор: сессия → карточка',
+    hint: 'начал собирать и довёл до создания карточки',
+  },
+  {
+    key: 'constructor_card_to_export',
+    label: 'конструктор: карточка → выгрузка',
+    hint: 'собрал карточку и скачал шаблон площадки',
+  },
 ];
 
 const pct = (v) => `${Math.round((v || 0) * 100)}%`;
@@ -117,6 +135,14 @@ const FunnelSection = () => {
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{c.hint}</div>
               </div>
             ))}
+            {/* Коммит 16.1: счётчик спроса на платные паки (форма на /pricing) */}
+            <div className="stat-card">
+              <div className="stat-value">{data.totals?.pack_waitlist || 0}</div>
+              <div className="stat-label">заявки на паки</div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                email с формы /pricing (замер спроса на Коммит 9)
+              </div>
+            </div>
           </div>
 
           <div className="table-scroll">

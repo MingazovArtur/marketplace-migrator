@@ -66,7 +66,15 @@ async def _check_media_access(file_path: str, current_user: User, db: AsyncSessi
     if full_path.suffix.lower() not in ALLOWED_EXT or not full_path.is_file():
         raise HTTPException(status_code=404, detail="Файл не найден")
 
-    # 2) ownership: products/{product_id}/... — владелец или админ
+    # 2) Аудит R51-4 (defense-in-depth): белый список путей. Раньше ownership
+    #    проверялся ТОЛЬКО для products/{id}/…, а любой другой путь внутри
+    #    MEDIA_DIR (который прошёл фильтр расширений) раздавался всем
+    #    залогиненным — будущая фича, положившая файл вне products/, стала бы
+    #    автоматически публичной. Теперь всё вне products/{id}/… — 404.
+    if not _PRODUCT_PATH.match(file_path):
+        raise HTTPException(status_code=404, detail="Файл не найден")
+
+    # 3) ownership: products/{product_id}/... — владелец или админ
     m = _PRODUCT_PATH.match(file_path)
     if m:
         product_id = int(m.group(1))

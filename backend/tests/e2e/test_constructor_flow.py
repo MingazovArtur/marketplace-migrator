@@ -792,3 +792,133 @@ def test_card_exports_via_existing_xlsx_contour(client, user_headers, ozon_specs
         or r.headers["content-type"] == "application/zip"
     )
     assert "attachment" in r.headers["content-disposition"].lower()
+
+
+# ---------------------------------------------------------------------------
+# Коммит 16.1: SEO-половина — utm в session_start, constructor_export,
+# pack_waitlist, конверсии в админ-воронке
+# ---------------------------------------------------------------------------
+
+
+def _events(event: str, user_id: int | None = None) -> list:
+    """События воронки из БД (опционально — только конкретного юзера)."""
+    from database.models import ProductEvent
+
+    with SessionLocal() as db:
+        q = db.query(ProductEvent).filter(ProductEvent.event == event)
+        if user_id is not None:
+            q = q.filter(ProductEvent.user_id == user_id)
+        return [
+            {"props": e.props or {}, "user_id": e.user_id}
+            for e in q.order_by(ProductEvent.id).all()
+        ]
+
+
+def test_session_start_accepts_utm_props(client, fake_redis):
+    """POST /session с {utm_source, utm_campaign} — метки SEO-захода
+    попадают в props constructor_session_start (ТЗ 16.1 п.1.2)."""
+    r = client.post(
+        "/api/constructor/session",
+        json={"utm_source": "seo", "utm_campaign": "konstruktor-ozon"},
+    )
+    assert r.status_code == 201, r.text
+    events = _events("constructor_session_start")
+    assert events, "событие session_start не записано"
+    assert events[-1]["props"].get("utm_campaign") == "konstruktor-ozon"
+    assert events[-1]["props"].get("utm_source") == "seo"
+
+    # Пустое тело — прежнее поведение (201, props пустые)
+    r = client.post("/api/constructor/session")
+    assert r.status_code == 201, r.text
+    assert _events("constructor_session_start")[-1]["props"] == {}
+
+
+def test_constructor_export_emitted_once_per_export(client, ozon_specs):
+    """Воронка «собрал → выгрузил»: constructor_export эмитится серверно
+    ровно один раз на выгрузку с карточками конструктора (props: platform,
+    cards, credits:0); выгрузка обычного товара событие не создаёт."""
+    import uuid
+
+    from database.models import User
+
+    username = f"export-evt-{uuid.uuid4().hex[:8]}"
+    assert register_user(client, username).status_code == 201
+    headers = login_headers(client, username)
+    with SessionLocal() as db:
+        user_id = db.query(User).filter(User.username == username).one().id
+
+    # Карточка конструктора → выгрузка → ровно одно событие
+    card = client.post(
+        "/api/constructor/cards", json=_card(name="Чайник экспортный"), headers=headers
+    ).json()
+    r = client.get(
+        "/api/export/xlsx/ozon",
+        params={"product_ids": str(card["id"])},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    events = _events("constructor_export", user_id)
+    assert len(events) == 1, f"ожидалось 1 событие, найдено {len(events)}"
+    assert events[0]["props"] == {"platform": "ozon", "cards": 1, "credits": 0}
+
+    # Повторная выгрузка той же карточки — ещё одно событие (на каждую выгрузку)
+    r = client.get(
+        "/api/export/xlsx/ozon",
+        params={"product_ids": str(card["id"])},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert len(_events("constructor_export", user_id)) == 2
+
+    # Обычный (не конструкторский) товар — события нет
+    from database.models import Product
+
+    with SessionLocal() as db:
+        plain = Product(
+            user_id=user_id,
+            name="Обычный товар",
+            source="file",
+            status="success",
+            category="Чайники и термопоты",
+            price=100,
+        )
+        db.add(plain)
+        db.commit()
+        db.refresh(plain)
+        plain_id = plain.id
+    r = client.get(
+        "/api/export/xlsx/ozon",
+        params={"product_ids": str(plain_id)},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert len(_events("constructor_export", user_id)) == 2, "обычный товар не должен эмитить"
+
+
+def test_pack_waitlist_beacon_whitelisted(client):
+    """pack_waitlist (форма email на /pricing) проходит whitelist
+    клиентских событий; чужое имя — 400; oversized props — 400 (cap)."""
+    r = client.post(
+        "/api/public/event",
+        json={"event": "pack_waitlist", "props": {"email": "sel@ler.ru", "utm_campaign": "pricing-pack"}},
+    )
+    assert r.status_code == 200, r.text
+
+    r = client.post("/api/public/event", json={"event": "pack_waitlist_v2", "props": {}})
+    assert r.status_code == 400
+
+    r = client.post(
+        "/api/public/event",
+        json={"event": "pack_waitlist", "props": {"email": "x" * 3072}},
+    )
+    assert r.status_code == 400
+
+
+def test_admin_funnel_has_constructor_conversions(client, admin_headers):
+    """В сводке воронки появились конверсии конструктора (ТЗ 16.1 п.1.3):
+    session→card и card→export — карточки для FunnelSection в админке."""
+    r = client.get("/api/admin/funnel", params={"days": 14}, headers=admin_headers)
+    assert r.status_code == 200, r.text
+    conv = r.json()["conversion"]
+    assert "constructor_session_to_card" in conv
+    assert "constructor_card_to_export" in conv

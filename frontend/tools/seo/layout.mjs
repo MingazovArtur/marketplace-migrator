@@ -205,6 +205,27 @@ main { max-width: 980px; margin: 0 auto; padding: 0 1.5rem; }
 .waitlist .box p { margin: 0; color: #2a3040; }
 .waitlist .box .sub { color: #4b5261; font-size: 0.9rem; margin-top: 0.2rem; }
 .waitlist .cta-btn { background: #7000ff; white-space: nowrap; }
+
+/* Коммит 16.1: pack-waitlist на /pricing — форма email (обработчик — внешний
+ * артефакт /seo-waitlist.js, инлайн-JS запрещён CSP script-src 'self') */
+.waitlist .pack-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+.waitlist .pack-form input[type='email'] {
+  font: inherit;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid #cfc6ea;
+  border-radius: 10px;
+  min-width: 240px;
+  background: #fff;
+  color: #1f2430;
+}
+.waitlist .pack-note { flex-basis: 100%; margin: 0.35rem 0 0; font-size: 0.9rem; color: #4b5261; }
+.waitlist .pack-note[data-ok='1'] { color: #0a7d33; font-weight: 600; }
+.waitlist .pack-note[data-ok='0'] { color: #b3261e; }
 `;
 
 const esc = (s) =>
@@ -348,6 +369,39 @@ ${items}
         </div>
       </section>`;
     }
+    /* Коммит 16.1: pack-waitlist с формой email. Отправка — внешний
+     * артефакт /seo-waitlist.js (генерация в build.mjs из
+     * tools/seo/waitlist-script.mjs): CSP script-src 'self' запрещает
+     * инлайн-обработчики, поэтому форма сама ничего не шлёт. Событие
+     * pack_waitlist (whitelist в services/funnel.py) замеряет спрос
+     * на платные паки (Коммит 9) без его реализации. */
+    case 'pack_form': {
+      const campaign = esc(block.campaign || page.slug || '');
+      return `      <section class="waitlist">
+        <div class="box">
+          <div>
+            <p><strong>${esc(block.text)}</strong></p>
+            <p class="sub">${esc(block.sub || '')}</p>
+          </div>
+          <form class="pack-form" data-pack-waitlist data-campaign="${campaign}" action="#" method="post">
+            <input
+              type="email"
+              name="email"
+              required
+              maxlength="254"
+              autocomplete="email"
+              placeholder="ваша@почта.ru"
+              aria-label="Email для связи о пакетах"
+            />
+            <button type="submit" class="cta-btn">${esc(block.action || 'Сообщить о пакетах')}</button>
+          </form>
+          <p class="pack-note" data-pack-note hidden></p>
+          <noscript>
+            <p class="sub">JavaScript выключен — напишите нам, перейдя в <a href="/app/constructor">конструктор карточек</a>, и мы свяжемся с вами.</p>
+          </noscript>
+        </div>
+      </section>`;
+    }
     case 'notfound': {
       const links = block.links
         .map(
@@ -398,6 +452,47 @@ function faqJsonLd(page) {
   };
 }
 
+/* HowTo JSON-LD (Коммит 16.1): из steps-блока. Визуальные шаги были
+ * с Коммита 1, разметка — теперь: страницы конструктора получают
+ * расширенный сниппет с 5 шагами сбора карточки. */
+function howToJsonLd(page) {
+  const steps = (page.blocks || []).find((b) => b.type === 'steps');
+  if (!steps || !Array.isArray(steps.steps) || steps.steps.length === 0) return null;
+  return {
+    '@type': 'HowTo',
+    name: page.h1,
+    step: steps.steps.map((s, i) => ({
+      '@type': 'HowToStep',
+      position: i + 1,
+      name: s.title,
+      text: s.text,
+    })),
+  };
+}
+
+/* BreadcrumbList JSON-LD (Коммит 16.1): из опционального массива
+ * page.breadcrumb = [{name, href}, …] — промежуточные крошки; первая
+ * (главная) и последняя (текущая страница) добавляются автоматически. */
+function breadcrumbJsonLd(page, siteUrl) {
+  if (!Array.isArray(page.breadcrumb) || page.breadcrumb.length === 0) return null;
+  const items = [
+    { '@type': 'ListItem', position: 1, name: 'Главная', item: `${siteUrl}/` },
+    ...page.breadcrumb.map((c, i) => ({
+      '@type': 'ListItem',
+      position: i + 2,
+      name: c.name,
+      item: `${siteUrl}${c.href}`,
+    })),
+    {
+      '@type': 'ListItem',
+      position: page.breadcrumb.length + 2,
+      name: page.h1,
+      item: `${siteUrl}${page.canonical || '/'}`,
+    },
+  ];
+  return { '@type': 'BreadcrumbList', itemListElement: items };
+}
+
 /* Полный HTML-документ страницы.
  * ctx = { siteUrl, buildDate, attrs } (готовит build.mjs; attrs — снапшоты
  * обязательных полей площадок из content/seo/attrs/<platform>.json). */
@@ -410,14 +505,27 @@ export function renderPage(page, ctx) {
   ];
   const faq = faqJsonLd(page);
   if (faq) graph.push(faq);
-  const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }, null, 2);
+  /* Коммит 16.1: HowTo (steps-блок) и BreadcrumbList (page.breadcrumb) */
+  const howto = howToJsonLd(page);
+  if (howto) graph.push(howto);
+  const crumbs = breadcrumbJsonLd(page, ctx.siteUrl);
+  if (crumbs) graph.push(crumbs);
+  /* Фикс ревью (hardening): JSON.stringify не экранирует "</script>" —
+   * последовательность в тексте FAQ/HowTo закрыла бы тег и открыла
+   * возможность инъекции при будущих правках pages.json. JSON допускает
+   * \u003c как эквивалент "<", парсеры schema.org это понимают. */
+  const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }, null, 2)
+    .replace(/</g, '\\u003c');
+  /* Коммит 16.1: внешний обработчик pack-формы подключаем только на
+   * страницах с блоком pack_form (сейчас /pricing) — остальным он не нужен */
+  const hasPackForm = (page.blocks || []).some((b) => b.type === 'pack_form');
 
   return `<!DOCTYPE html>
 <html lang="ru">
   <head>
     <meta charset="UTF-8">
     <script src="/legacy-redirect.js"></script>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+${hasPackForm ? '    <script src="/seo-waitlist.js" defer></script>\n' : ''}    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${esc(page.title)}</title>
     <meta name="description" content="${esc(page.description)}">
 ${page.canonical ? `    <link rel="canonical" href="${url}">` : ''}

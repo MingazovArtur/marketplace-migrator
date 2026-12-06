@@ -63,13 +63,32 @@ def test_register_duplicate_username_rejected(client):
 
 
 def test_register_validation_errors(client):
-    # короткий пароль — роутер требует минимум 6 символов
+    # короткий пароль — роутер требует минимум 8 символов (аудит R51-5)
     r = client.post(
         "/api/auth/register",
         json={"email": "short@e2e.io", "username": "short-pwd", "password": "123"},
     )
     assert r.status_code == 400
-    assert "6 символов" in err_message(r)
+    assert "8 символов" in err_message(r)
+
+    # 7 символов — тоже отказ (граница)
+    r = client.post(
+        "/api/auth/register",
+        json={"email": "short7@e2e.io", "username": "short-pwd7", "password": "1234567"},
+    )
+    assert r.status_code == 400
+
+    # username длиннее 64 — pydantic (аудит R51-6)
+    r = client.post(
+        "/api/auth/register",
+        json={
+            "email": "longname@e2e.io",
+            "username": "u" * 70,
+            "password": "pass-123456",
+            "consent": True,
+        },
+    )
+    assert r.status_code == 422
 
     # некорректный email — pydantic EmailStr
     r = client.post(

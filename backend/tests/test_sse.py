@@ -32,6 +32,35 @@ def make_user(uid=7, role="user"):
     return User(id=uid, username=f"u{uid}", email=f"u{uid}@x.io", role=role, is_active=True)
 
 
+class _FakeRedis:
+    """Минимальный redis-стаб для owner-реестра (assert_export_task_owner).
+
+    Аудит R51-2/R51-10: прогресс миграций и загрузки спеков теперь проверяет
+    владельца задачи; без регистрации владельца (Redis недоступен в юнит-
+    окружении) эндпоинт честно отвечает 404 — тесты регистрируют владельца
+    через тот же реестр.
+    """
+
+    def __init__(self):
+        self.data = {}
+
+    def set(self, key, value, ex=None):  # noqa: ARG002 — сигнатура redis-py
+        self.data[key] = str(value)
+
+    def get(self, key):
+        return self.data.get(key)
+
+
+def register_task_owner(monkeypatch, task_id: str, user) -> _FakeRedis:
+    """Подменяет redis реестра владельцев и регистрирует task_id на user."""
+    import routers.export._support as support
+
+    fake = _FakeRedis()
+    monkeypatch.setattr(support, "_redis", fake)
+    fake.set(f"export_task_owner:{task_id}", user.id)
+    return fake
+
+
 def payloads(text: str) -> list[dict]:
     """JSON-кадры из тела SSE-ответа (комментарии/keepalive пропускаем)."""
     return [
@@ -165,7 +194,10 @@ def test_migrate_events_stream(monkeypatch):
     monkeypatch.setattr(migrate_router, "get_progress", lambda task_id: next(states))
     monkeypatch.setattr(sse, "POLL_SECONDS", 0)
 
-    app = make_app(migrate_router.router, user=make_user())
+    user = make_user()
+    # R51-2: стрим доступен только владельцу задачи — регистрируем его
+    register_task_owner(monkeypatch, "task-1", user)
+    app = make_app(migrate_router.router, user=user)
     r = TestClient(app).get("/api/migrate/batch/task-1/events")
 
     assert r.status_code == 200
@@ -196,7 +228,10 @@ def test_specs_events_paused_is_terminal(monkeypatch):
     monkeypatch.setattr(specs_refresh, "get_progress", lambda task_id: next(states))
     monkeypatch.setattr(sse, "POLL_SECONDS", 0)
 
-    app = make_app(specs_refresh.router, user=make_user(), prefix="/api")
+    user = make_user()
+    # R51-10: стрим загрузки спеков доступен только владельцу задачи
+    register_task_owner(monkeypatch, "task-9", user)
+    app = make_app(specs_refresh.router, user=user, prefix="/api")
     r = TestClient(app).get("/api/specs/ozon/refresh/task-9/events")
 
     assert r.status_code == 200

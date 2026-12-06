@@ -288,6 +288,9 @@ def migrate_batch_task(self, product_ids: list, target_platform: str, user_id: i
 
     return {
         "status": "completed",
+        # Аудит R51-2 (фикс ревью): user_id — fallback-проверка владельца
+        # прогресса после истечения TTL Redis-ключа export_task_owner (24 ч)
+        "user_id": user_id,
         "total": total,
         "success": success_count,
         "errors": error_count,

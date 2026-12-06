@@ -76,7 +76,14 @@ async def list_official_templates(
 
 @router.get("/export/ozon-template/meta")
 async def list_official_templates_meta(current_user: User = Depends(get_current_user)):
-    return {"templates": template_filler.list_official_templates()}
+    # Аудит R51-7: uploaded_by раскрывал логин админа всем пользователям
+    # (цель для брутфорса) — из пользовательских ответов поле убрано
+    # (внутреннее хранилище и логи его сохраняют)
+    templates = [
+        {k: v for k, v in t.items() if k != "uploaded_by"}
+        for t in template_filler.list_official_templates()
+    ]
+    return {"templates": templates}
 
 
 @router.get("/export/ozon-template/status")
@@ -89,6 +96,9 @@ async def ozon_template_status(
     pl = (platform or "ozon").lower().strip()
     cat = await normalize_category_name(db, category_name, pl)
     meta = template_filler.get_template_meta(cat, platform=pl)
+    # Аудит R51-7: uploaded_by — внутреннее поле, наружу не отдаём
+    if isinstance(meta, dict):
+        meta = {k: v for k, v in meta.items() if k != "uploaded_by"}
     return {
         "platform": pl,
         "category": cat,

@@ -43,6 +43,31 @@ def _incr_with_ttl(key: str, ttl_seconds: int) -> int:
     return int(_redis_client.eval(_INCR_WITH_TTL, 1, key, ttl_seconds))
 
 
+# Аудит R51-5 (пер-аккаунтный локдаун логина): публичные обёртки над
+# redis-счётчиками для роутеров (auth.login). Ошибки Redis пробрасываются —
+# вызывающий код решает, ронять ли вход (нет: fire-and-forget).
+def incr_with_ttl(key: str, ttl_seconds: int) -> int:
+    """Публичная обёртка _incr_with_ttl (счётчик событий в окне TTL)."""
+    return _incr_with_ttl(key, ttl_seconds)
+
+
+def get_counter(key: str) -> int | None:
+    """Текущее значение счётчика; None — ключа нет.
+
+    Недоступность Redis поднимает исключение — вызывающий код решает,
+    считать ли это «не заблокирован» (fire-and-forget в auth.login).
+    """
+    val = _redis_client.get(key)
+    return int(val) if val is not None else None
+
+
+def delete_counter(key: str) -> None:
+    """Сброс счётчика (аудит R51-5, фикс ревью): успешный вход обнуляет
+    per-account счётчик неудач — иначе юзер с 19 неудачами оставался на
+    границе блокировки и одна опечатка после успеха давала 429/15мин."""
+    _redis_client.delete(key)
+
+
 # R-35 (К-3/В-9 ревью): отзыв JWT по jti. logout кладёт id токена в Redis
 # на остаток его жизни, get_current_user отклоняет отозванные токены.
 # Токены без jti (выданные до R-35) не отзываем — они просто доживают до exp.

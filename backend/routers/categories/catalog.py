@@ -6,9 +6,10 @@
 
 import logging
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
 from core.auth import get_current_user
+from core.platforms import Platform
 from core.rate_limit import limiter
 from database.models import User
 from routers.categories._support import RefreshCategoriesPayload
@@ -19,12 +20,31 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _guard_platform(platform: str) -> str:
+    """Аудит R51-1 (HIGH): platform приходит из path без ограничений.
+
+    Раньше произвольная строка уезжала в ключи кэша (redis
+    `categories:{platform}:list`, in-memory CategoryService._cache) —
+    аноним мог засорять общий Redis брокера и раздувать память воркеров
+    уникальными ключами. Теперь только значения из реестра площадок.
+    """
+    pl = (platform or "").strip().lower()
+    if pl not in Platform.all_values():
+        raise HTTPException(
+            status_code=400,
+            detail=f"Неизвестная площадка: '{platform[:40]}'. "
+            f"Доступные: {', '.join(Platform.all_values())}",
+        )
+    return pl
+
+
 @router.get("/categories/{platform}")
 def get_categories(platform: str, force_refresh: bool = False):
     """
     Получить список категорий для платформы.
     КЭШИРУЕТСЯ на 2 часа, если не запрошен force_refresh.
     """
+    platform = _guard_platform(platform)
     cache_key = f"categories:{platform}:list"
 
     if not force_refresh:
@@ -46,6 +66,7 @@ def get_categories(platform: str, force_refresh: bool = False):
 @router.get("/categories/{platform}/tree")
 def get_categories_tree(platform: str):
     """Получить категории в виде дерева"""
+    platform = _guard_platform(platform)
     categories = category_service.get_categories(platform)
 
     tree = []
@@ -75,6 +96,10 @@ def refresh_categories_with_api(
     в query-string (?api_key=...) и оседал в access-логах nginx (В-2
     код-ревью); фронт шлёт его в теле с самого начала поддержки body.
     """
+    # Аудит R51-1 (фикс ревью): гвард нужен и здесь — без него platform="*"
+    # уезжал в delete_pattern("categories:*:*") (скриптовая инвалидация
+    # всего кэша) и в ключи кэшей
+    platform = _guard_platform(platform)
     resolved_key = (payload.api_key if payload else "").strip()
     categories = category_service.get_categories_with_api_key(platform, resolved_key)
 

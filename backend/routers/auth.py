@@ -57,10 +57,14 @@ def register(
     background_tasks: BackgroundTasks,
 ):
     """Регистрация нового пользователя с логированием доступа и отправкой письма подтверждения."""
-    if len(payload.password) < 6:
+    # Аудит R51-5: 6 символов — слабый пароль даже при bcrypt; 8 — минимум,
+    #    при котором перебор по словарю становится заметно дороже. На ЛОГИН
+    #    ограничение не распространяется — существующие юзеры с 6-симв.
+    #    паролями продолжают входить (сменить пароль — через «Забыли пароль»)
+    if len(payload.password) < 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Пароль должен содержать минимум 6 символов",
+            detail="Пароль должен содержать минимум 8 символов",
         )
 
     db = SessionLocal()
@@ -161,6 +165,61 @@ def register(
 # ============================================================
 # Логин: 5 попыток в минуту (защита от брутфорса)
 # ============================================================
+# Аудит R51-5: slowapi-лимит считается по IP — распределённый брутфорс
+# КОНКРЕТНОГО аккаунта с разных IP проходит мимо. Дополнительный
+# per-account счётчик неудачных входов (Redis, 20/15 мин) закрывает
+# вектор «подобрать пароль админа с фермы прокси».
+LOGIN_FAIL_LIMIT = 20
+LOGIN_FAIL_WINDOW_SEC = 15 * 60
+
+
+def _login_fail_key(username: str) -> str:
+    return f"login_failures:{(username or '').strip().lower()[:64]}"
+
+
+def _register_failed_login(username: str) -> None:
+    """INCR-счётчик неудач по имени аккаунта (ошибки — не роняют логин)."""
+    try:
+        from core.rate_limit import incr_with_ttl
+
+        incr_with_ttl(_login_fail_key(username), LOGIN_FAIL_WINDOW_SEC)
+    except Exception as e:  # noqa: BLE001 — метрика безопасности не роняет вход
+        logger.warning("login_failures INCR не выполнен: %s", e)
+
+
+def _assert_not_locked(username: str) -> None:
+    """Аккаунт с 20+ неудачами за 15 минут — временно закрыт (429)."""
+    try:
+        from core.rate_limit import get_counter
+
+        fails = get_counter(_login_fail_key(username))
+        if fails is not None and int(fails) >= LOGIN_FAIL_LIMIT:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Слишком много неудачных попыток входа для этого аккаунта — "
+                "повторите через 15 минут или восстановите пароль",
+            )
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 — Redis недоступен → пропускаем
+        logger.warning("login_failures GET не выполнен: %s", e)
+
+
+def _clear_failed_logins(username: str) -> None:
+    """Аудит R51-5 (фикс ревью): сброс счётчика при УСПЕШНОМ входе.
+
+    Без сброса пользователь с 19 неудачами (вспомнил пароль, вошёл)
+    оставался на границе блокировки: одна следующая опечатка — 429
+    на 15 минут. Ошибки Redis не роняют вход.
+    """
+    try:
+        from core.rate_limit import delete_counter
+
+        delete_counter(_login_fail_key(username))
+    except Exception as e:  # noqa: BLE001 — метрика безопасности не роняет вход
+        logger.warning("login_failures DEL не выполнен: %s", e)
+
+
 @limiter.limit("5/minute")
 @router.post("/login", response_model=Token)
 def login(payload: UserLogin, request: Request):
@@ -171,8 +230,11 @@ def login(payload: UserLogin, request: Request):
         ip = get_client_ip(request)
         ua = request.headers.get("user-agent")
 
+        _assert_not_locked(payload.username)
+
         if not user or not verify_password(payload.password, user.hashed_password):
             log_access(username=payload.username, action="login_failed", ip=ip, user_agent=ua)
+            _register_failed_login(payload.username)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Неверный логин или пароль",
@@ -186,6 +248,8 @@ def login(payload: UserLogin, request: Request):
         log_access(
             user_id=user.id, username=user.username, action="login_success", ip=ip, user_agent=ua
         )
+        # Аудит R51-5 (фикс ревью): успех обнуляет per-account счётчик неудач
+        _clear_failed_logins(payload.username)
         token = create_access_token(
             {"sub": str(user.id), "role": user.role, "ver": user.token_version or 0}
         )

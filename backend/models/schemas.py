@@ -24,8 +24,10 @@ class UserCreate(BaseModel):
     """Схема для регистрации нового пользователя"""
 
     email: EmailStr
-    username: str
-    password: str  # ≥6 символов (роутер) и ≤72 байт (валидатор ниже)
+    # Аудит R51-6: без max_length поле писалось в VARCHAR без ограничения —
+    # мегабайтовый username раздувал БД/логи/ответы (дешёвый абьюз)
+    username: str = Field(min_length=3, max_length=64)
+    password: str  # ≥8 символов (роутер, аудит R51-5) и ≤72 байт (валидатор ниже)
     consent: bool = False
 
     model_config = ConfigDict(
@@ -48,7 +50,10 @@ class UserCreate(BaseModel):
 class UserLogin(BaseModel):
     """Схема для входа"""
 
-    username: str
+    # Аудит R51-6 (фикс ревью): max_length симметрично UserCreate — без него
+    # мегабайтовый логин ронял запись в AccessLog.username VARCHAR(100),
+    # и попытка брутфорса терялась из журнала аудита (оставалась только в app-логе)
+    username: str = Field(min_length=1, max_length=64)
     password: str
 
     @field_validator("password")
@@ -94,7 +99,9 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str
-    new_password: str = Field(..., min_length=6)
+    # Аудит R51-5 (фикс ревью): было min_length=6 — через «Забыли пароль»
+    # можно было установить пароль слабее, чем требует регистрация (≥8)
+    new_password: str = Field(..., min_length=8)
 
     @field_validator("new_password")
     @classmethod

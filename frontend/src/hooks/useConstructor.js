@@ -46,6 +46,32 @@ export function useConstructor({ isAuthenticated, onNotify } = {}) {
   platformRef.current = platform;
   tokenRef.current = sessionToken;
 
+  /* Коммит 16.1: ?target={platform}&utm_source=seo&utm_campaign=konstruktor-{platform}
+   * с SEO-страниц конструктора. Читаем ОДИН раз при маунте (до очистки
+   * query из history) в ref: utm пригодится при ленивом старте сессии
+   * (создаётся при первой карточке, не при заходе), target — при загрузке
+   * конфига площадок. */
+  const seoRef = useRef(null);
+  if (seoRef.current === null) {
+    let target = '';
+    let utm = null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const t = params.get('target');
+      const source = params.get('utm_source');
+      const campaign = params.get('utm_campaign');
+      if (t && /^[a-z]+$/.test(t)) target = t;
+      if (source || campaign) {
+        utm = {};
+        if (source) utm.utm_source = String(source).slice(0, 64);
+        if (campaign) utm.utm_campaign = String(campaign).slice(0, 128);
+      }
+    } catch {
+      /* нет URLSearchParams — предвыбора не будет */
+    }
+    seoRef.current = { target, utm };
+  }
+
   const notify = useCallback(
     (msg) => (onNotify ? onNotify(msg) : setError({ message: String(msg) })),
     [onNotify]
@@ -70,7 +96,14 @@ export function useConstructor({ isAuthenticated, onNotify } = {}) {
       .then((cfg) => {
         if (cancelled) return;
         setConfig(cfg);
-        const first = cfg.platforms.find((p) => p.enabled);
+        // Коммит 16.1: предвыбор площадки с SEO-страницы (?target=ozon) —
+        // только если площадка реально доступна (enabled); выключенный
+        // uzum-фича-флаг не подсвечиваем, молча берём первую доступную
+        const seoTarget = seoRef.current?.target;
+        const fromSeo = seoTarget
+          ? cfg.platforms.find((p) => p.enabled && p.id === seoTarget)
+          : null;
+        const first = fromSeo || cfg.platforms.find((p) => p.enabled);
         if (first) setPlatform((prev) => prev || first.id);
       })
       .catch((e) => !cancelled && fail(e, 'Не удалось загрузить площадки'));
@@ -121,7 +154,9 @@ export function useConstructor({ isAuthenticated, onNotify } = {}) {
 
   const startSession = useCallback(async () => {
     try {
-      const sess = await constructorApi.startSession();
+      // Коммит 16.1: utm-метки захода (SEO-страница) — в props события
+      // constructor_session_start на бэкенде (замер источника воронки)
+      const sess = await constructorApi.startSession(seoRef.current?.utm || null);
       setSessionToken(sess.token);
       try {
         sessionStorage.setItem(CONSTRUCTOR_TOKEN_KEY, sess.token);

@@ -55,6 +55,10 @@ SERVER_EVENTS = frozenset(
         "constructor_claim_ok",
         "constructor_claim_repeat",
         "constructor_claim_fail",
+        # Коммит 16.1: замыкание воронки — успешная выгрузка шаблона из
+        # карточек конструктора (эмитится в контуре экспорта, ровно один
+        # раз на выгрузку с карточками конструктора)
+        "constructor_export",
     }
 )
 
@@ -67,6 +71,9 @@ CLIENT_EVENT_WHITELIST = frozenset(
         # Коммит 10 (Uzum): спрос на «перенос под ключ» с SEO-страниц Uzum —
         # измеряем и после запуска бесплатных лимитов (waitlist-блок на страницах)
         "uzum_waitlist",
+        # Коммит 16.1: спрос на платные паки (форма email на /pricing —
+        # замер спроса на Коммит 9 без его реализации)
+        "pack_waitlist",
     }
 )
 
@@ -86,6 +93,7 @@ def emit(
     *,
     token: str | None = None,
     user: User | None = None,
+    user_id: int | None = None,
     request: Request | None = None,
     props: dict | None = None,
 ) -> None:
@@ -93,6 +101,10 @@ def emit(
 
     Синхронная вставка через SessionLocal — из async-роутов вызывать
     через asyncio.to_thread (запись мелкая, но sync-драйвер).
+
+    user_id (Коммит 16.1, фикс ревью): для celery-задач, где ORM-объекта
+    User нет, а атрибуция события нужна (constructor_export из
+    generate_xlsx_export_task) — взаимозаменяем с user=.
     """
     try:
         ip_hash = ""
@@ -106,7 +118,7 @@ def emit(
                 ProductEvent(
                     event=event[:40],
                     session_token=(token or None),
-                    user_id=(user.id if user is not None else None),
+                    user_id=(user.id if user is not None else user_id),
                     ip_hash=ip_hash,
                     props=props or {},
                 )
@@ -163,5 +175,12 @@ def funnel_summary(days: int = 14) -> dict:
             "upload_to_preview": _ratio("public_parse_ok", "public_upload"),
             "preview_to_gate": _ratio("preview_view", "public_parse_ok"),
             "gate_to_claim": _ratio("public_claim_ok", "gate_click"),
+            # Коммит 16.1: воронка конструктора «зашёл с SEO → собрал → выгрузил»
+            "constructor_session_to_card": _ratio(
+                "constructor_card_created", "constructor_session_start"
+            ),
+            "constructor_card_to_export": _ratio(
+                "constructor_export", "constructor_card_created"
+            ),
         },
     }

@@ -55,11 +55,21 @@ def _ensure_exports_dir() -> Path:
 
 @celery_app.task(bind=True, name="tasks.generate_xlsx_export_task")
 def generate_xlsx_export_task(
-    self, products: list, specs_by_category: dict, platform: str, user_id: int
+    self,
+    products: list,
+    specs_by_category: dict,
+    platform: str,
+    user_id: int,
+    constructor_cards: int = 0,
 ):
     """
     Фоновая генерация тяжёлых XLSX/ZIP отчётов и шаблонов в выделенной очереди xlsx_export.
     Изолирует openpyxl от основного веб-процесса FastAPI.
+
+    constructor_cards (Коммит 16.1) — сколько из товаров в партии являются
+    карточками конструктора: роут считает по ORM-признаку Product.constructor
+    и передаёт сюда, чтобы после успешной генерации замкнуть воронку
+    событием constructor_export (в product_dicts признака нет).
     """
     t0 = time.perf_counter()
     total = len(products)
@@ -100,6 +110,22 @@ def generate_xlsx_export_task(
 
         # R30 (С-7): заодно подметаем просроченные файлы (ленивая чистка без beat)
         _cleanup_old_exports()
+
+        # Коммит 16.1: в выгрузке есть карточки конструктора — событие воронки
+        # «собрал → выгрузил» (fire-and-forget: метрика не роняет готовый файл).
+        # Фикс ревью: user_id передаётся явно — раньше async-события теряли
+        # атрибуцию (user_id=NULL), несимметрично sync-пути выгрузки.
+        if constructor_cards:
+            try:
+                from services import funnel
+
+                funnel.emit(
+                    "constructor_export",
+                    user_id=user_id,
+                    props={"platform": platform, "cards": constructor_cards, "credits": 0},
+                )
+            except Exception as e:  # noqa: BLE001 — метрика не роняет экспорт
+                logger.warning(f"constructor_export не записан (user={user_id}): {e}")
 
         duration_ms = int((time.perf_counter() - t0) * 1000)
         logger.info(

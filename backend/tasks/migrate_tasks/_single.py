@@ -115,7 +115,14 @@ def migrate_product_task(
                 user_id=user_id,
             )
             logger.warning(f"⚠️ Товар {product_id}: {error_msg}")
-            return {"status": "error", "message": error_msg, "product_id": product_id}
+            # Аудит R51-2 (фикс ревью): user_id и в error-ветке — fallback
+            # проверки владельца прогресса после TTL Redis-ключа (24 ч)
+            return {
+                "status": "error",
+                "message": error_msg,
+                "product_id": product_id,
+                "user_id": user_id,
+            }
 
         # Авто-дозаполнение обязательных атрибутов XLS-шаблона ДО обновления статуса
         _ensure_canonical_attributes(
@@ -169,7 +176,13 @@ def migrate_product_task(
             f"✅ Товар {product_id} мигрирован (цена: {old_price} → {final_price}, "
             f"категория: {target_category_name})"
         )
-        return {"status": "completed", "product_id": product_id}
+        # Аудит R51-2: user_id в результате — fallback-проверка владельца
+        # прогресса, если Redis-ключ export_task_owner истёк (24 ч)
+        return {
+            "status": "completed",
+            "product_id": product_id,
+            "user_id": user_id,
+        }
 
     except Exception as e:
         logger.error(f"❌ Ошибка миграции товара {product_id}: {e}", exc_info=True)

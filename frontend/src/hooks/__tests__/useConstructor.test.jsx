@@ -252,4 +252,53 @@ describe('useConstructor (Коммит 16)', () => {
     expect(result.current.activeCardId).toBe(7);
     expect(constructorApi.startSession).not.toHaveBeenCalled();
   });
+
+  /* ---------- Коммит 16.1: SEO-заход ?target=…&utm_campaign=… ---------- */
+
+  it('16.1: ?target=wildberries предвыбирает площадку с SEO-страницы', async () => {
+    // Порядок конфига: ozon первым; target должен перевесить дефолт
+    window.history.replaceState({}, '', '/constructor?target=wildberries&utm_source=seo');
+    const { result } = renderHook(() => useConstructor({ isAuthenticated: false }));
+    await waitFor(() => expect(result.current.platform).toBe('wildberries'));
+  });
+
+  it('16.1: target выключенной площадки (kaspi) игнорируется — берётся первая доступная', async () => {
+    window.history.replaceState({}, '', '/constructor?target=kaspi');
+    const { result } = renderHook(() => useConstructor({ isAuthenticated: false }));
+    await waitFor(() => expect(result.current.platform).toBe('ozon'));
+  });
+
+  it('16.1: мусорный target не ломает выбор (первая доступная)', async () => {
+    window.history.replaceState({}, '', '/constructor?target=<script>alert(1)</script>');
+    const { result } = renderHook(() => useConstructor({ isAuthenticated: false }));
+    await waitFor(() => expect(result.current.platform).toBe('ozon'));
+  });
+
+  it('16.1: utm-метки уходят в startSession → props constructor_session_start', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/constructor?target=ozon&utm_source=seo&utm_campaign=konstruktor-ozon',
+    );
+    const { result } = renderHook(() => useConstructor({ isAuthenticated: false }));
+    await reachForm(result);
+    // сессия ленивая — стартует при первой карточке
+    await act(async () => {
+      await result.current.addCard();
+    });
+    expect(constructorApi.startSession).toHaveBeenCalledWith({
+      utm_source: 'seo',
+      utm_campaign: 'konstruktor-ozon',
+    });
+  });
+
+  it('16.1: без utm startSession вызывается без тела', async () => {
+    window.history.replaceState({}, '', '/constructor');
+    const { result } = renderHook(() => useConstructor({ isAuthenticated: false }));
+    await reachForm(result);
+    await act(async () => {
+      await result.current.addCard();
+    });
+    expect(constructorApi.startSession).toHaveBeenCalledWith(null);
+  });
 });

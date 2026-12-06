@@ -153,6 +153,14 @@ jobs:
             exit 1
           fi
 
+      - name: Дрифт-гейт: seo-waitlist.js = генерация из waitlist-script.mjs (Коммит 16.1)
+        run: |
+          if ! git diff --exit-code -- public/seo-waitlist.js; then
+            echo "ОШИБКА: frontend/public/seo-waitlist.js разошёлся с tools/seo/waitlist-script.mjs."
+            echo "Правьте источник и перегенерируйте: node tools/seo/build.mjs"
+            exit 1
+          fi
+
       - name: Установка зависимостей
         run: npm ci
 

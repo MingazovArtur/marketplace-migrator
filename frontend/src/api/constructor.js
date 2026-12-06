@@ -106,8 +106,17 @@ export const constructorApi = {
   },
 
   /** POST /session — новая анонимная сессия (≤3 карточек, TTL 24 ч) */
-  startSession: async () => {
-    const res = await anonFetch(`${API_URL}/constructor/session`, { method: 'POST' });
+  startSession: async (utm = null) => {
+    // Коммит 16.1: utm-метки с SEO-страницы (?utm_source=seo&utm_campaign=…)
+    // уходят в props события constructor_session_start на бэкенде.
+    // Content-Type ставим только с телом: пустой POST с json-заголовком
+    // FastAPI честно пытается разобрать как JSON (422 на пустоте).
+    const res = await anonFetch(`${API_URL}/constructor/session`, {
+      method: 'POST',
+      ...(utm
+        ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(utm) }
+        : {}),
+    });
     return res.json(); // 201 {token, cards, limits}
   },
 

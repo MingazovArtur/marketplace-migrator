@@ -61,12 +61,17 @@ const Landing = ({ onOpenAuth, onDemoTour }) => (
         Импортируйте товары из одного маркетплейса и выгружайте в другой — без ручного копирования.
       </p>
       {/* Коммит 7: порядок CTA — «свой файл» первым (без регистрации),
-         «Демо-тур» вторым (демо-вход поднят на hero из модалки), вход третьим */}
+         «Демо-тур» вторым (демо-вход поднят на hero из модалки), вход третьим.
+         Коммит 16.1: «Собрать карточку вручную» — путь в конструктор без
+         файла (SEO-трафик конструктора + пользователи без исходной выгрузки) */}
       <div className="landing-cta">
         <Link to="/demo" className="btn btn-primary">
           Загрузить свой файл
         </Link>
-        <Button variant="secondary" onClick={onDemoTour}>
+        <Link to="/constructor" className="btn btn-secondary">
+          Собрать карточку вручную
+        </Link>
+        <Button variant="outline" onClick={onDemoTour}>
           Демо-тур
         </Button>
         <Button variant="outline" onClick={() => onOpenAuth('login')}>

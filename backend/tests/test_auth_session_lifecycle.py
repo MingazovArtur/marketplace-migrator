@@ -235,7 +235,7 @@ def test_register_race_returns_400(monkeypatch):
     req = make_request(method="POST")
     with pytest.raises(HTTPException) as e:
         auth_router.register.__wrapped__(
-            UserCreate(email="a@b.io", username="dup", password="secret1"),
+            UserCreate(email="a@b.io", username="dup", password="secret123"),  # ≥8 (аудит R51-5)
             req,
             BackgroundTasks(),
         )

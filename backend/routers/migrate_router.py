@@ -24,6 +24,11 @@ from core.rate_limit import limiter
 from core.sse import SSE_HEADERS, task_events
 from database.models import User
 from database.repository import repo
+
+# Аудит R51-2 (IDOR): реестр владельцев celery-задач — тот же механизм, что
+# у экспорта (В-2): без него любой залогиненный мог читать прогресс чужой
+# миграции (товары, ошибки, имена файлов), зная task_id
+from routers.export._support import assert_export_task_owner, register_export_task_owner
 from services.category_mapper import CategoryMapper
 from services.category_service import category_service
 from services.platform_utils import detect_platform
@@ -155,6 +160,8 @@ def start_batch_migration(
         target_platform=target,
         user_id=current_user.id,
     )
+    # Аудит R51-2: привязываем владельца — прогресс/ССБ будет доступен только ему
+    register_export_task_owner(task.id, current_user.id)
 
     return {
         "success": True,
@@ -195,6 +202,8 @@ def migrate_product(
         user_id=current_user.id,
         edited_data=payload.edited_data,
     )
+    # Аудит R51-2: см. batch-миграцию
+    register_export_task_owner(task.id, current_user.id)
 
     return {
         "success": True,
@@ -212,6 +221,8 @@ def get_batch_progress(
     current_user: User = Depends(get_current_user),
 ):
     """Прогресс миграции (единый для одиночной и пакетной)."""
+    # Аудит R51-2 (IDOR): чужая задача выглядит как несуществующая (404)
+    assert_export_task_owner(batch_id, current_user)
     return get_progress(batch_id)
 
 
@@ -228,6 +239,8 @@ async def stream_batch_progress(
     current_user: User = Depends(get_current_user),
 ):
     """SSE-прогресс миграции (единый для одиночной и пакетной)."""
+    # Аудит R51-2 (IDOR): как в polling-версии
+    assert_export_task_owner(batch_id, current_user)
     return StreamingResponse(
         task_events(lambda: get_progress(batch_id), terminal={"completed", "failed"}),
         media_type="text/event-stream",

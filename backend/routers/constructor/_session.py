@@ -46,6 +46,17 @@ class SessionCardsRequest(BaseModel):
     cards: list[dict] = Field(min_length=0, max_length=MAX_CARDS_PER_REQUEST)
 
 
+class StartSessionRequest(BaseModel):
+    """Коммит 16.1: utm-метки с SEO-страницы — в props constructor_session_start.
+
+    Приходит с ?target={platform}&utm_source=seo&utm_campaign=konstruktor-{platform}
+    (страницы /konstruktor-kartochki-*). Пустое тело — прежнее поведение.
+    """
+
+    utm_source: str = Field(default="", max_length=64)
+    utm_campaign: str = Field(default="", max_length=128)
+
+
 class ValidateCardsRequest(BaseModel):
     """Публичная валидация карточек (сессии или черновика) перед экспортом."""
 
@@ -55,18 +66,32 @@ class ValidateCardsRequest(BaseModel):
 
 @limiter.limit("10/minute")
 @router.post("/session", status_code=201)
-async def start_session(request: Request, response: Response):
+async def start_session(
+    request: Request,
+    response: Response,
+    body: StartSessionRequest | None = None,
+):
     """Новая анонимная сессия: token + пустой список карточек.
 
     Лимит 5 сессий/сутки с одного IP — точный счётчик Redis в сервисе
     (каждая попытка считается, 429 + Retry-After); slowapi 10/мин —
     внешний рубеж против молотилки.
+
+    Тело (опционально, Коммит 16.1): {utm_source, utm_campaign} с SEO-страницы
+    — прокидываются в props события constructor_session_start, чтобы в
+    админке воронки было видно, какая площадка приводит сборки.
     """
     _no_store(response)
     ip = get_client_ip(request)
     check_session_rate_limit(ip)  # 429 RATE_LIMITED + Retry-After
     session = create_session(ip)
-    funnel.emit("constructor_session_start", request=request)
+    funnel.emit(
+        "constructor_session_start",
+        request=request,
+        props={"utm_source": body.utm_source, "utm_campaign": body.utm_campaign}
+        if body
+        else None,
+    )
     return session
 
 

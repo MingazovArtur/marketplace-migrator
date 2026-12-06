@@ -11,6 +11,15 @@ const HelpLink = () => (
   </Link>
 );
 
+/* Коммит 16.1: вход в конструктор из шапки анонимного контура — путь
+ * «зашёл с рекламы/SEO → собрал карточку без регистрации» */
+const ConstructorLink = () => (
+  <Link to="/constructor" className="topbar-help-link" title="Собрать карточку товара без регистрации">
+    <Icon name="constructor" size={18} />
+    Конструктор
+  </Link>
+);
+
 const TopBar = ({ isAuthenticated, user, onOpenAuth, onLogout, onOpenHistory }) => (
   <header className="topbar">
     <div className="topbar-brand">
@@ -28,6 +37,7 @@ const TopBar = ({ isAuthenticated, user, onOpenAuth, onLogout, onOpenHistory }) 
         </>
       ) : (
         <>
+          <ConstructorLink />
           <HelpLink />
           <Button variant="secondary" onClick={() => onOpenAuth('register')}>
             Регистрация
