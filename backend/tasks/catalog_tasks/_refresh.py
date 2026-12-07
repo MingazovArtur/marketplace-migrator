@@ -1,8 +1,14 @@
 """Единая фоновая загрузка спеков категорий площадки (Ozon, Яндекс Маркет, Wildberries).
 
-Вынесено без изменений из монолита tasks/catalog_tasks.py (Р22). Имя Celery-задачи
+Вынесено из монолита tasks/catalog_tasks.py (Р22). Имя Celery-задачи
 явное (name="tasks.refresh_specs_task") — маршрутизация очередей
 (celery_app.py: task_routes → очередь specs) от пути модуля не зависит.
+
+R55: текст ошибки в message/error_details/реестре мониторинга проходит
+через humanize_specs_error (tasks/catalog_tasks/_errors.py) — вместо
+сырого httpx-текста («Client error '401 Unauthorized' for url …»)
+пользователь видит внятную причину и что делать (инцидент 07.12:
+неверный Client ID был неопределим по сообщению в модалке).
 """
 
 import contextlib
@@ -12,6 +18,7 @@ import time
 from celery_app import celery_app
 from database.repository import stats_repo
 from services import cache_service, specs_monitor
+from tasks.catalog_tasks._errors import humanize_specs_error
 from tasks.matching import _spec_cache_invalidate
 
 logger = logging.getLogger(__name__)
@@ -241,10 +248,13 @@ def refresh_specs_task(
     except Exception as e:
         logger.error(f"❌ Ошибка загрузки спеков {platform}: {e}", exc_info=True)
         duration_ms = int((time.perf_counter() - t0) * 1000)
+        # R55: причина — внятным текстом (инцидент 07.12: неверный Client ID
+        # выглядил в модалке как «401 Unauthorized» без объяснений)
+        friendly = humanize_specs_error(platform, e)
         specs_monitor.finish(
             self.request.id,
             status="error",
-            message=str(e)[:500],
+            message=friendly[:500],
             duration_ms=duration_ms,
         )
         with contextlib.suppress(Exception):
@@ -265,6 +275,6 @@ def refresh_specs_task(
             "success": 0,
             "errors": 1,
             "percent": 0,
-            "message": str(e),
-            "error_details": [{"error": str(e)}],
+            "message": friendly,
+            "error_details": [{"error": friendly, "raw": str(e)[:300]}],
         }

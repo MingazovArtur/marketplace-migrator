@@ -1,9 +1,22 @@
 """Парсер файлов Яндекс Маркета: официальный XLSX-шаблон и плоские CSV.
 
-Вынесено без изменений из монолита parsers/yandex.py (Р24). Методы класса
-перенесены 1:1: поиск листа и строки заголовков, карта колонок шаблона
-(точное совпадение без «*» → частичное), пропуск служебных строк и
-примера Makita, плоский CSV через find_column.
+Вынесено из монолита parsers/yandex.py (Р24). Методы класса перенесены
+1:1 (поиск листа и строки заголовков, карта колонок шаблона, пропуск
+служебных строк, плоский CSV через find_column), за исключением R55:
+строка-пример из официального шаблона больше не отбрасывается молча.
+
+R55 (инцидент 07.12): пользователь загрузил свежескачанный официальный
+шаблон Яндекса с единственным заполненным примером («Дрель Makita
+6413», SKU 123456) — предпросмотр показал «Строк в файле: 0» при живом
+валидном товаре в файле. Парсер отбрасывал пример и маркерами
+(YANDEX_SKIP_MARKERS), и явным гардом sku=123456+Makita — файл без
+других товаров становился «пустым». Теперь (как и сам Яндекс, который
+при загрузке шаблона честно создаёт пример в каталоге):
+
+  * пример — единственный товар в файле → он ИМПОРТИРУЕТСЯ
+    (пользователь видит, что парсер работает) + предупреждение;
+  * рядом есть реальные товары → пример ПРОПУСКАЕТСЯ + предупреждение
+    (в каталог не попадает мусорная дрель, забытая в шаблоне).
 """
 
 import logging
@@ -23,6 +36,7 @@ from parsers.utils import (
 from parsers.yandex._support import (
     YANDEX_SKIP_MARKERS,
     _cm_to_mm,
+    _is_yandex_example_row,
     _kg_to_grams,
     _parse_yandex_characteristics,
 )
@@ -158,8 +172,17 @@ class YandexFileParser(BaseFileParser):
 
         products: list[dict[str, Any]] = []
         errors: list[dict[str, Any]] = []
+        warnings: list[dict[str, Any]] = []
 
-        # 3. Читаем строки ниже заголовка (пропуская строку 3 с подсказками и строку 4 с примером Makita)
+        # R55: строка-пример шаблона (Makita) собирается отдельно — решение
+        # «импортировать или пропустить» принимается ПОСЛЕ чтения всех строк:
+        # пример единственный → импортируем (как сам Яндекс), пример рядом с
+        # реальными товарами → пропускаем с предупреждением.
+        example_rows: list[int] = []  # номера строк-примеров (для текста предупреждения)
+        example_products: list[dict[str, Any]] = []
+
+        # 3. Читаем строки ниже заголовка (строка 3 — подсказки — отсекается
+        # маркерами и пустыми SKU/названием; данные — с строки 4)
         rows_seen = 0  # R44 (F2): ранний стоп — не читаем лист дальше лимита
         for row_idx, row in enumerate(
             ws.iter_rows(min_row=header_row_idx + 1, values_only=True),
@@ -189,15 +212,17 @@ class YandexFileParser(BaseFileParser):
             sku = get_val("sku")
             name = get_val("name")
 
-            # Дополнительная защита от строки-примера (если её частично изменили)
-            if sku == "123456" and "makita" in name.lower():
-                continue
-
             if not sku and not name:
                 continue
             if not name:
                 errors.append({"row": row_idx, "error": "Пустое название товара"})
                 continue
+
+            # R55: строка-пример из официального шаблона — валидный товар
+            # (сам Яндекс создаёт его в каталоге, если пример не удалить).
+            # Раньше отбрасывалась молча → файл-шаблон выглядел «пустым».
+            # Детект узкий: пара SKU+название (см. _is_yandex_example_row).
+            is_example = _is_yandex_example_row(sku, name)
 
             price = parse_price(get_val("price"))
             photos = split_photos(get_val("photo"))[:30]
@@ -229,14 +254,48 @@ class YandexFileParser(BaseFileParser):
                 "units_per_item": max(1, units_per_item),
                 "attributes": attrs,
             }
-            products.append(product)
+            if is_example:
+                example_rows.append(row_idx)
+                example_products.append(product)
+            else:
+                products.append(product)
 
         wb.close()
+
+        # R55: решение по строкам-примерам — после прочтения всего файла.
+        if example_products:
+            if products:
+                # Реальные товары есть — пример в каталог не тащим
+                # (забытая в шаблоне дрель не попадёт в выгрузки).
+                rows_str = ", ".join(str(r) for r in example_rows)
+                warnings.append(
+                    {
+                        "type": "example_row_skipped",
+                        "message": (
+                            f"Строка-пример из шаблона Яндекса (стр. {rows_str}) "
+                            "пропущена — в боевом файле её и так следует удалить"
+                        ),
+                    }
+                )
+            else:
+                # Пример — единственный товар: импортируем, чтобы файл
+                # не выглядел «пустым» (инцидент 07.12), и честно предупреждаем.
+                products.extend(example_products)
+                warnings.append(
+                    {
+                        "type": "example_row_imported",
+                        "message": (
+                            "В файле только строка-пример из шаблона Яндекса "
+                            "(Дрель Makita) — она импортирована как обычный товар. "
+                            "Перед реальной загрузкой каталога замените её на свои товары"
+                        ),
+                    }
+                )
 
         return ParseResult(
             products=products,
             errors=errors,
-            warnings=[],
+            warnings=warnings,
             total_rows=len(products) + len(errors),
             imported=len(products),
             failed=len(errors),

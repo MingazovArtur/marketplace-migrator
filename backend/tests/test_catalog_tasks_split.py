@@ -230,3 +230,78 @@ def test_refresh_task_bad_api_key_fails_loud(monkeypatch):
     assert kinds == ["finish"]
     assert "расшифровать" in monitor.calls[0][1]["message"]
     assert not cache.deleted and not invalidated
+
+
+# ---------------------------------------------------------------------------
+# R55 (инцидент 07.12): ошибки API площадки — внятным текстом
+# ---------------------------------------------------------------------------
+
+
+def _http_error(code: int):
+    import httpx
+
+    req = httpx.Request("POST", "https://api-seller.ozon.ru/v1/description-category/tree")
+    return httpx.HTTPStatusError(
+        f"Client error '{code}' for url 'https://api-seller.ozon.ru/...'",
+        request=req,
+        response=httpx.Response(code, request=req),
+    )
+
+
+@pytest.mark.parametrize(
+    "platform,loader_path",
+    [
+        ("ozon", "services.ozon_specs.refresh_ozon_specs"),
+        ("yandex", "services.yandex_specs.refresh_yandex_specs"),
+        ("wildberries", "services.wb_specs.refresh_wildberries_specs"),
+    ],
+)
+def test_refresh_task_auth_error_human_message_r55(monkeypatch, platform, loader_path):
+    """Инцидент 07.12: неверный Client ID → Ozon 401/403. Пользователь
+    видел сырой httpx-текст («Client error '401 Unauthorized' for url …»).
+    Теперь message = внятная причина + что делать, сырой текст — в error_details['raw'].
+    """
+    import asyncio
+
+    monitor, stats, cache, invalidated = _stub_shared(monkeypatch)
+
+    def _reject(*a, **kw):
+        raise _http_error(401)
+
+    monkeypatch.setattr(loader_path, lambda *a, **kw: asyncio.run(_reject()))
+
+    result = pkg.refresh_specs_task.apply(args=[7, platform, "key"], throw=True).get()
+
+    assert result["status"] == "error"
+    msg = result["message"]
+    # внятная причина, а не сырой httpx-текст
+    assert "отклонил ключ доступа (401)" in msg
+    assert "api-seller" not in msg and "Client error" not in msg
+    # сырой текст сохранён рядом (для разбора поддержкой)
+    assert result["error_details"][0]["error"] == msg
+    assert "Client error" in result["error_details"][0]["raw"]
+    # реестр мониторинга показывает тот же внятный текст
+    finish_kw = monitor.calls[-1][1]
+    assert finish_kw["status"] == "error"
+    assert "отклонил ключ доступа (401)" in finish_kw["message"]
+
+
+def test_refresh_task_5xx_error_human_message_r55(monkeypatch):
+    """503 от API площадки — «временно недоступен, попробуйте позже»,
+    а не английский стек httpx."""
+    import asyncio
+
+    monitor, stats, cache, invalidated = _stub_shared(monkeypatch)
+
+    def _down(*a, **kw):
+        raise _http_error(503)
+
+    monkeypatch.setattr(
+        "services.ozon_specs.refresh_ozon_specs", lambda *a, **kw: asyncio.run(_down())
+    )
+
+    result = pkg.refresh_specs_task.apply(args=[7, "ozon", "key"], throw=True).get()
+
+    assert result["status"] == "error"
+    assert "временно недоступен (503)" in result["message"]
+    assert "Client error" not in result["message"]

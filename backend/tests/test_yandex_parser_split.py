@@ -38,10 +38,29 @@ def test_public_api_preserved():
 
 
 def test_skip_markers_cover_service_rows():
-    # маркеры строки-подсказки (строка 3) и строки-примера (строка 4) шаблона
-    assert "это пример с заполненными полями" in from_support_markers
-    assert "укажите свой товар или удалите строку" in from_support_markers
-    assert "дрель makita 6413 безударная" in from_support_markers
+    # маркеры строки-подсказки (строка 3) шаблона — служебные тексты
+    assert "значение поля выгружено" in from_support_markers
+    assert "заполняется автоматически" in from_support_markers
+    # R55: маркеры строки-примера из SKIP удалены — пример больше не
+    # отбрасывается молча (детект — _is_yandex_example_row, логика в парсере)
+    assert "дрель makita 6413 безударная" not in from_support_markers
+    assert "http://example-shop.ru/" not in from_support_markers
+
+
+def test_example_row_detector_r55():
+    """R55: детект примера — узкая пара SKU+название.
+
+    Строка, в которой пользователь поменял SKU ИЛИ название, — уже его
+    товар (сам Яндекс создал бы её в каталоге), а не пример.
+    """
+    from parsers.yandex._support import _is_yandex_example_row
+
+    # канонический пример шаблона
+    assert _is_yandex_example_row("123456", "Дрель Makita 6413 безударная\n")
+    # пользовательские вариации — НЕ пример
+    assert not _is_yandex_example_row("MY-1", "Дрель Makita 6413 безударная")
+    assert not _is_yandex_example_row("123456", "Перфоратор Bosch GBH 2-26")
+    assert not _is_yandex_example_row("", "")
 
 
 def test_unit_converters():
@@ -134,8 +153,11 @@ def test_parser_xlsx_full_product():
     parser = from_parser()
     result = parser.parse(content, "xlsx")
 
-    # подсказка и пример пропущены, остался один товар
+    # подсказка пропущена; пример пропущен с предупреждением (R55),
+    # остался один реальный товар
     assert result.imported == 1 and result.errors == []
+    assert [w["type"] for w in result.warnings] == ["example_row_skipped"]
+    assert "стр. 4" in result.warnings[0]["message"]
     p = result.products[0]
     assert p["sku"] == "T-100"
     assert p["name"] == "Футболка с принтом"
@@ -157,6 +179,105 @@ def test_parser_xlsx_full_product():
     ]
     assert p["stock"] == 12
     assert result.total_rows == 1
+
+
+def test_parser_xlsx_example_only_imported_r55():
+    """R55 (инцидент 07.12): официальный шаблон с единственным примером
+    («Дрель Makita», SKU 123456) больше не выглядит «пустым» — пример
+    импортируется как валидный товар + честное предупреждение.
+    """
+    example_row = [
+        "123456",
+        "Дрель Makita 6413 безударная",
+        *[""] * (len(HEADERS) - 2),
+    ]
+    content = _ym_xlsx(
+        [
+            HEADERS,
+            ["значение поля выгружено автоматически", *[""] * (len(HEADERS) - 1)],
+            example_row,
+        ]
+    )
+    result = from_parser().parse(content, "xlsx")
+
+    assert result.imported == 1 and result.errors == []
+    assert result.products[0]["sku"] == "123456"
+    assert "Makita" in result.products[0]["name"]
+    assert [w["type"] for w in result.warnings] == ["example_row_imported"]
+
+
+def test_parser_xlsx_example_skipped_when_real_products_r55():
+    """R55: пример рядом с реальными товарами не тащится в каталог
+    (забытая в шаблоне дрель не попадёт в выгрузки) — но с предупреждением,
+    а не молча."""
+    example_row = ["123456", "Дрель Makita 6413 безударная", *[""] * (len(HEADERS) - 2)]
+    another = ["T-200", *GOOD_ROW[1:]]
+    content = _ym_xlsx(
+        [HEADERS, ["подсказка", *[""] * (len(HEADERS) - 1)], example_row, GOOD_ROW, another]
+    )
+    result = from_parser().parse(content, "xlsx")
+
+    assert result.imported == 2
+    assert {p["sku"] for p in result.products} == {"T-100", "T-200"}
+    assert [w["type"] for w in result.warnings] == ["example_row_skipped"]
+
+
+def test_parser_xlsx_edited_example_is_user_product_r55():
+    """R55: пользователь заменил SKU у строки-примера — это уже его товар
+    (не пример): импортируется без предупреждений о примере.
+    Детект по ссылкам example-shop.ru НЕ работает — только пара SKU+название."""
+    edited = ["MY-SKU-9", "Перфоратор Bosch GBH 2-26", *GOOD_ROW[2:]]
+    # в строке даже остались ссылки примера — детект по ним был бы ложным
+    content = _ym_xlsx([HEADERS, edited])
+    result = from_parser().parse(content, "xlsx")
+
+    assert result.imported == 1
+    assert result.products[0]["sku"] == "MY-SKU-9"
+    assert result.warnings == []
+
+
+def test_parser_xlsx_official_template_structure_r55():
+    """R55 (регрессия инцидента 07.12): точная структура СВЕЖЕГО официального
+    шаблона Яндекса — 4 листа (Инструкция / Enums / Список товаров / Настройки),
+    строка 1 — группы полей, строка 2 — шапка, строка 3 — расшифровка полей,
+    строка 4 — заполненный пример. Пример импортируется, листы не путаются.
+    """
+    wb = openpyxl.Workbook()
+
+    ws = wb.active
+    ws.title = "Инструкция"
+    ws.append(["Инструкция"])
+    ws.append(["Перейдите на лист Список товаров, изучите пример заполненного товара…"])
+
+    enums = wb.create_sheet("Enums")
+    enums.append(["createMap", None, "market_category_id", "category"])
+    enums.append(["+", "авто / компрессоры", 90463, "Автомобильные компрессоры"])
+
+    goods = wb.create_sheet("Список товаров")
+    # строка 1 — группы (merged-подобные одиночные заголовки)
+    goods.append([None, None, None, "Основные параметры", None, None, None])
+    # строка 2 — шапка
+    goods.append(HEADERS)
+    # строка 3 — расшифровка полей
+    goods.append(
+        ["Значение поля выгружено для информации. Не будет изменено при загрузке."]
+        + [""] * (len(HEADERS) - 1)
+    )
+    # строка 4 — пример
+    goods.append(["123456", "Дрель Makita 6413 безударная"] + [""] * (len(HEADERS) - 2))
+
+    settings = wb.create_sheet("Настройки")
+    settings.append(["sheetName", "Список товаров"])
+    settings.append(["headerAddress", "A2"])
+    settings.append(["skipRows", "1"])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    result = from_parser().parse(buf.getvalue(), "xlsx")
+
+    assert result.imported == 1, "пример из официального шаблона должен импортироваться"
+    assert result.products[0]["sku"] == "123456"
+    assert [w["type"] for w in result.warnings] == ["example_row_imported"]
 
 
 def test_parser_xlsx_empty_name_is_error():

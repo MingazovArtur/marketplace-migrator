@@ -107,6 +107,68 @@ def test_import_preview_does_not_persist(client, user_headers):
     assert _products(client, user_headers) == []
 
 
+def test_import_preview_yandex_official_template_r55(client, user_headers):
+    """R55 (инцидент 07.12): официальный шаблон Яндекса с единственным
+    примером («Дрель Makita», SKU 123456) больше не показывает
+    «Строк в файле: 0» — предпросмотр видит пример и честно предупреждает.
+    Структура файла — как в свежем шаблоне из кабинета: 4 листа, шапка в
+    строке 2, расшифровка полей в строке 3, данные с строки 4.
+    """
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Список товаров"
+    ws.append([None, None, None, "Основные параметры"])  # строка 1 — группы
+    ws.append(  # строка 2 — шапка
+        [
+            "Ваш SKU *",
+            "Название товара *",
+            "Ссылка на изображение *",
+            "Описание товара *",
+            "Категория на Маркете *",
+            "Бренд *",
+            "Штрихкод *",
+            "Цена *",
+        ]
+    )
+    ws.append(  # строка 3 — расшифровка полей (служебная)
+        ["Уникальный идентификатор товара, для которого будет передана цена"] + [""] * 7
+    )
+    ws.append(  # строка 4 — заполненный пример из шаблона
+        [
+            "123456",
+            "Дрель Makita 6413 безударная",
+            "http://example-shop.ru/item59.png",
+            "Хорошая качественная дрель",
+            "Дрели и миксеры",
+            "Makita",
+            "4719512011041",
+            "400000",
+        ]
+    )
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    r = client.post(
+        "/api/import/preview",
+        data={"platform": "yandex"},
+        files={"file": ("yandex.xlsx", buf.getvalue(), "application/vnd.ms-excel")},
+        headers=user_headers,
+    )
+    assert r.status_code == 200, r.text
+    preview = r.json()["preview"]
+    # пример распознан и посчитан — окно не «пустое»
+    assert preview["total_estimated"] == 1
+    assert preview["valid_estimated"] == 1
+    assert preview["preview"][0]["sku"] == "123456"
+    # честное предупреждение о строке-примере
+    assert any(w["type"] == "example_row_imported" for w in preview["warnings"])
+
+    # предпросмотр ничего не пишет в БД
+    assert _products(client, user_headers) == []
+
+
 # ---------------------------------------------------------------------------
 # Импорт файла: create и upsert
 # ---------------------------------------------------------------------------

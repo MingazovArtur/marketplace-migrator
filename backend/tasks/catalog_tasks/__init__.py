@@ -8,6 +8,9 @@
                     категорий площадки через её API с прогресс-баром,
                     паузами (resume по done_keys), расшифровкой API-ключа
                     (В-4), сбросом кэшей (P-3) и статистикой
+  - _errors.py    — humanize_specs_error (R55): перевод исключений API
+                    площадки в человекочитательные сообщения для
+                    message/error_details/реестра мониторинга
   - _reconcile.py — _reconcile_specs_registry_on_worker_start: сверка
                     реестра мониторинга при старте спек-воркера
                     (@worker_ready.connect, только SPECS_WORKER=1)
