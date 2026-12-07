@@ -345,10 +345,7 @@ def is_local_deployment(cfg: "Settings | None" = None) -> bool:
 
 def _has_https_public_url(cfg: "Settings") -> bool:
     """Хоть один публичный адрес настроен по https (сайт за HTTPS)."""
-    for url in _iter_public_urls(cfg):
-        if url and urlparse(str(url)).scheme == "https":
-            return True
-    return False
+    return any(url and urlparse(str(url)).scheme == "https" for url in _iter_public_urls(cfg))
 
 
 def ensure_production_security(s: "Settings | None" = None) -> None:
@@ -401,10 +398,14 @@ def ensure_production_security(s: "Settings | None" = None) -> None:
             )
         else:
             cfg.COOKIE_SECURE = False
+            # Дельта 11.2 (L1): предупреждение называет точные переменные —
+            # «кривой» prod-.env с http-адресами не должен проходить молча.
             logger.warning(
                 "⚠️ COOKIE_SECURE не задан, публичный домен работает по http "
-                "(без HTTPS): кука уходит без флага Secure. Включите HTTPS "
-                "и COOKIE_SECURE=true (deploy/https, setup-https.sh)."
+                "(без HTTPS): кука уходит без флага Secure. Прод-деплой "
+                "требует https в PUBLIC_URL/CORS_ORIGINS или явный "
+                "COOKIE_SECURE=true — включите HTTPS (deploy/https, "
+                "setup-https.sh, чек-лист — HTTPS-GO-LIVE-CHECKLIST.md)."
             )
         return
 
@@ -422,10 +423,13 @@ def ensure_production_security(s: "Settings | None" = None) -> None:
             )
         # Публичный домен без HTTPS: false — единственное рабочее значение
         # (Secure-куки по http браузер отвергнет), предупреждаем и пускаем.
+        # Дельта 11.2 (L1): в тексте — точные переменные для чек-листа деплоя.
         logger.warning(
             "⚠️ COOKIE_SECURE=false при ENVIRONMENT=production и публичном "
-            "домене без HTTPS. Включите HTTPS (deploy/https, setup-https.sh) "
-            "и переведите куки на Secure."
+            "домене без HTTPS: кука уходит без флага Secure. Прод-деплой "
+            "требует https в PUBLIC_URL/CORS_ORIGINS и COOKIE_SECURE=true — "
+            "включите HTTPS (deploy/https, setup-https.sh) и переведите "
+            "куки на Secure."
         )
 
 

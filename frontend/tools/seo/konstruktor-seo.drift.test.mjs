@@ -113,9 +113,22 @@ describe('Коммит 16.1: SEO-страницы конструктора', () 
     expect(readFileSync(WAITLIST_ARTIFACT, 'utf8')).toBe(renderWaitlistArtifact());
     // Фикс ревью: артефакт обязан лежать и в корне dist-seo — /pricing
     // ссылается на абсолютный /seo-waitlist.js, который отдаёт nginx из
-    // корня раздачи. Без копии форма в проде молча деградирует до 405.
+    // корня раздачи. Без копии формы в проде молча деградирует до 405.
     expect(readFileSync(join(DIST, 'seo-waitlist.js'), 'utf8')).toBe(
       renderWaitlistArtifact(),
     );
+  });
+
+  it('pricing: честная копия — без цен паков и «10 SKU» (Дельта 11.2, M1)', () => {
+    // Биллинга нет: живая копия не обещает плановые цены паков и «первые
+    // 10 SKU бесплатно». Плановые цифры живут только в бэклоге/ТЗ 9.
+    // Если гейт упал — сознательно внесите цены в ТЗ и обновите этот тест.
+    const raw = readFileSync(join(HERE, 'pages.json'), 'utf8');
+    for (const needle of ['990', '2 490', '6 990', '10 SKU']) {
+      expect(raw.includes(needle), `pages.json содержит «${needle}»`).toBe(false);
+    }
+    const html = readFileSync(join(DIST, 'pricing.html'), 'utf8');
+    expect(html).toContain('Что будет платным'); // секция без объёмов и цен
+    expect(html).toContain('id="waitlist"'); // анкер /pricing#waitlist
   });
 });

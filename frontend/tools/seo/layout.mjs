@@ -377,7 +377,9 @@ ${items}
      * на платные паки (Коммит 9) без его реализации. */
     case 'pack_form': {
       const campaign = esc(block.campaign || page.slug || '');
-      return `      <section class="waitlist">
+      /* Дельта 11.2: id="waitlist" — глубокие ссылки /pricing#waitlist
+       * скролляют к форме (анкер для CTA с посадочных и из SPA). */
+      return `      <section class="waitlist" id="waitlist">
         <div class="box">
           <div>
             <p><strong>${esc(block.text)}</strong></p>

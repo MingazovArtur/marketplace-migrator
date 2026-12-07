@@ -25,20 +25,19 @@ import logging
 
 import pytest
 from fastapi import HTTPException
+from slowapi.errors import RateLimitExceeded
+from slowapi.wrappers import Limit
 from starlette.requests import Request
 
 import routers.auth as auth_router
 import routers.email_router as email_router
 from core.config import (
-    DEV_SECRET_FALLBACK,
     Settings,
     ensure_production_security,
     is_local_deployment,
 )
 from core.rate_limit import rate_limit_exceeded_handler
 from models.schemas import ResetPasswordRequest
-from slowapi.errors import RateLimitExceeded
-from slowapi.wrappers import Limit
 
 _PROD_KWARGS = {
     "ENVIRONMENT": "production",
@@ -75,12 +74,16 @@ def test_auto_disables_secure_on_local_stand(caplog):
 
 def test_auto_disables_secure_for_public_http_domain(caplog):
     """Публичный домен без HTTPS: Secure-куки браузер отвергнет по http —
-    авто-режим выключает флаг и предупреждает (а не ломает вход)."""
+    авто-режим выключает флаг и предупреждает (а не ломает вход).
+    Дельта 11.2 (L1): предупреждение — «тест на misconfig» — обязано
+    называть точные переменные (https в PUBLIC_URL, COOKIE_SECURE=true)."""
     s = Settings(PUBLIC_URL="http://app.example.ru", **_PROD_KWARGS)
     with caplog.at_level(logging.WARNING, logger="core.config"):
         ensure_production_security(s)
     assert s.COOKIE_SECURE is False
     assert "HTTPS" in caplog.text
+    assert "PUBLIC_URL" in caplog.text
+    assert "COOKIE_SECURE=true" in caplog.text
 
 
 def test_explicit_false_with_https_domain_still_fails_fast():
@@ -93,14 +96,15 @@ def test_explicit_false_with_https_domain_still_fails_fast():
 
 def test_explicit_false_public_http_domain_warns_and_passes(caplog):
     """Явный false на публичном http-домене — единственное рабочее значение
-    (Secure по http браузер не примет): предупреждение, но не отказ."""
-    s = Settings(
-        PUBLIC_URL="http://app.example.ru", COOKIE_SECURE=False, **_PROD_KWARGS
-    )
+    (Secure по http браузер не примет): предупреждение, но не отказ.
+    Дельта 11.2 (L1): в тексте — точные переменные для чек-листа деплоя."""
+    s = Settings(PUBLIC_URL="http://app.example.ru", COOKIE_SECURE=False, **_PROD_KWARGS)
     with caplog.at_level(logging.WARNING, logger="core.config"):
         ensure_production_security(s)  # не поднимает исключений
     assert s.COOKIE_SECURE is False
     assert "HTTPS" in caplog.text
+    assert "PUBLIC_URL" in caplog.text
+    assert "COOKIE_SECURE=true" in caplog.text
 
 
 def test_explicit_true_passes_gate():
@@ -202,13 +206,16 @@ def _request_for(path: str) -> Request:
 async def test_auth_429_does_not_record_violation(monkeypatch):
     """429 на /api/auth/login — только 429, БЕЗ записи нарушения
     (раньше 3 нарушения/час банили IP на 15 минут, 10/день — на сутки)."""
+
     def _fail(*a, **k):  # pragma: no cover — вызова быть не должно
         raise AssertionError("record_violation не должен вызываться на /api/auth/*")
 
     monkeypatch.setattr("core.rate_limit.record_violation", _fail)
 
     with pytest.raises(HTTPException) as e:
-        await rate_limit_exceeded_handler(_request_for("/api/auth/login"), RateLimitExceeded(_limit()))
+        await rate_limit_exceeded_handler(
+            _request_for("/api/auth/login"), RateLimitExceeded(_limit())
+        )
     assert e.value.status_code == 429
     assert "Повторите через минуту" in e.value.detail
 
@@ -232,6 +239,7 @@ async def test_non_auth_429_still_records_violation(monkeypatch):
 async def test_auth_429_survives_redis_outage(monkeypatch):
     """Инцидент-стойкость: даже если is_banned/Redis недоступны, auth-ветка
     отвечает 429 без обращения к бан-механизму."""
+
     def _fail(*a, **k):  # pragma: no cover
         raise AssertionError("баны не должны проверяться на /api/auth/*")
 
@@ -297,9 +305,13 @@ async def test_reset_password_clears_login_lockdown(monkeypatch):
     monkeypatch.setattr(email_router, "log_access", lambda **_k: None)
     monkeypatch.setattr(auth_router, "_clear_failed_logins", lambda name: cleared.append(name))
 
-    req = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""})
+    req = Request(
+        {"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""}
+    )
     resp = await email_router.reset_password.__wrapped__(
-        req, ResetPasswordRequest(token="one-time", new_password="new-pass-123"), _FakeDB(_make_user())
+        req,
+        ResetPasswordRequest(token="one-time", new_password="new-pass-123"),
+        _FakeDB(_make_user()),
     )
 
     assert cleared == ["locked-user"], "сброс пароля должен снимать локдаун логина"
@@ -342,9 +354,7 @@ def test_set_password_script_clears_login_lockdown(monkeypatch, capsys):
     monkeypatch.setattr(mod, "SessionLocal", lambda: _SyncDB())
     monkeypatch.setattr(mod, "get_password_hash", lambda pwd: "hashed-new")
     monkeypatch.setattr("core.rate_limit.delete_counter", lambda key: cleared.append(key))
-    monkeypatch.setattr(
-        auth_router, "_login_fail_key", lambda username: f"login_fails:{username}"
-    )
+    monkeypatch.setattr(auth_router, "_login_fail_key", lambda username: f"login_fails:{username}")
 
     assert mod.set_password("ops-locked", "fresh-pass-789") is True
     assert cleared == ["login_fails:ops-locked"]
@@ -386,9 +396,7 @@ def test_login_failure_reason_logged(monkeypatch, caplog):
     )
     with caplog.at_level(logging.WARNING, logger="routers.auth"):
         with pytest.raises(HTTPException) as e:
-            auth_router.login.__wrapped__(
-                UserLogin(username="typo-user", password="wrong"), req
-            )
+            auth_router.login.__wrapped__(UserLogin(username="typo-user", password="wrong"), req)
         assert e.value.status_code == 401
     assert "пароль не подошёл" in caplog.text
 
