@@ -46,7 +46,7 @@ class QuotaExceededError(AppException):
     """Бесплатный лимит выгрузки на площадку исчерпан (403 QUOTA_EXCEEDED)."""
 
     def __init__(self, platform: str, limit: int, used: int, needed: int, month: str):
-        name = {"uzum": "Uzum"}.get(platform, platform)
+        name = {"uzum": "Uzum", "kaspi": "Kaspi"}.get(platform, platform)
         super().__init__(
             message=(
                 f"Бесплатный лимит {name} исчерпан: использовано {used} из {limit} SKU "
@@ -74,6 +74,10 @@ def platform_limit(platform: str) -> int | None:
     """Лимит площадки или None (площадка без квот)."""
     if platform == "uzum":
         return max(0, int(settings.UZUM_FREE_SKU_PER_MONTH))
+    # Коммит 11 (Kaspi файловая полоса): прайс-лист — тот же бесплатный
+    # лимит; измерение 'kaspi' в агрегате quota_usage уже было, миграций нет
+    if platform == "kaspi":
+        return max(0, int(settings.KASPI_FREE_SKU_PER_MONTH))
     return None
 
 

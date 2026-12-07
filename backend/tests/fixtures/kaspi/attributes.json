@@ -1,0 +1,6 @@
+[
+  {"code": "Exercise notebooks*Obsie harakteristiki.exercise notebooks*type", "type": "enum", "multiValued": false, "mandatory": true},
+  {"code": "Exercise notebooks*Obsie harakteristiki.exercise notebooks*format", "type": "enum", "multiValued": true, "mandatory": true},
+  {"code": "Exercise notebooks*Obsie harakteristiki.exercise notebooks*fields", "type": "boolean", "multiValued": false, "mandatory": true},
+  {"code": "Exercise notebooks*Obsie harakteristiki.exercise notebooks*number of sheets", "type": "number", "multiValued": false, "mandatory": true}
+]

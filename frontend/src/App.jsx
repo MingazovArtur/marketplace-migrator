@@ -71,6 +71,8 @@ const ResetPasswordPage = lazy(() =>
  * страница не распухает. */
 const PublicDemoPage = lazy(() => import('./components/public/PublicDemoPage'));
 const ConstructorPage = lazy(() => import('./pages/ConstructorPage'));
+/* Коммит 11 (Kaspi): файловая полоса — снапшот каталога, матчинг, прайс-лист */
+const KaspiPage = lazy(() => import('./pages/KaspiPage'));
 /* Токен демо-сессии (sessionStorage) — читаем в App и AuthModal (Коммит 5) */
 import { TOKEN_STORAGE_KEY } from './hooks/usePublicPreview';
 
@@ -625,6 +627,16 @@ function App() {
           />
           {/* Легаси-путь анонимного превью — всегда в актуальное демо */}
           <Route path="/preview" element={<Navigate to="/demo" replace />} />
+          {/* ✅ Коммит 11: Kaspi файловая полоса (аноним — объяснение + вход,
+              SEO-CTA /app/kaspi ведёт сюда) */}
+          <Route
+            path="/kaspi"
+            element={
+              <Suspense fallback={<ViewFallback />}>
+                <KaspiPage isAuthenticated={false} onOpenAuth={openAuth} onNotify={setMessage} />
+              </Suspense>
+            }
+          />
           {/* ✅ Коммит 16: конструктор карточки (аноним — сессия ≤3 карточек,\n              после регистрации — перенос в аккаунт и выгрузка шаблона) */}
           <Route
             path="/constructor"
@@ -780,6 +792,15 @@ function App() {
                     onNotify={setMessage}
                     onExport={handleOpenExport}
                   />
+                </Suspense>
+              }
+            />
+            {/* ✅ Коммит 11: Kaspi файловая полоса — снапшот, матчинг, прайс-лист */}
+            <Route
+              path="/kaspi"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <KaspiPage isAuthenticated onNotify={setMessage} />
                 </Suspense>
               }
             />

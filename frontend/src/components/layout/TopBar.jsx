@@ -20,6 +20,15 @@ const ConstructorLink = () => (
   </Link>
 );
 
+/* Коммит 11 (Kaspi): вход в файловую полосу из шапки — SEO-страницы
+ * /perenos-*-kaspi ведут сюда же (utm-метками) */
+const KaspiLink = () => (
+  <Link to="/kaspi" className="topbar-help-link" title="Прайс-лист и привязка карточек Kaspi.kz">
+    <Icon name="export" size={18} />
+    Kaspi
+  </Link>
+);
+
 const TopBar = ({ isAuthenticated, user, onOpenAuth, onLogout, onOpenHistory }) => (
   <header className="topbar">
     <div className="topbar-brand">
@@ -38,6 +47,7 @@ const TopBar = ({ isAuthenticated, user, onOpenAuth, onLogout, onOpenHistory }) 
       ) : (
         <>
           <ConstructorLink />
+          <KaspiLink />
           <HelpLink />
           <Button variant="secondary" onClick={() => onOpenAuth('register')}>
             Регистрация

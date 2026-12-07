@@ -37,6 +37,7 @@ from routers import (
     export,
     history,
     import_router,
+    kaspi,  # /api/kaspi/* — файловая полоса Kaspi (Коммит 11)
     photos,
     products,
     profiles,
@@ -304,6 +305,7 @@ app.include_router(admin.router)  # админ-панель: пользоват�
 app.include_router(analytics.router)  # аналитика селлера: заполненность/категории/правки
 app.include_router(public.router)  # публичный превью-контур (Коммит 2)
 app.include_router(constructor.router)  # конструктор карточки товара (Коммит 16)
+app.include_router(kaspi.router)  # Kaspi файловая полоса: прайс-лист и привязка (Коммит 11)
 
 # ============================================================
 # Статика: раздача скачанных фото

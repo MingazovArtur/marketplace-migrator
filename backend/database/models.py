@@ -515,3 +515,42 @@ class ExportQuotaItem(Base):
     platform = Column(String(20), nullable=False, index=True)
     product_id = Column(Integer, nullable=False, index=True)
     created_at = Column(DateTime, default=utcnow, index=True)
+
+
+class KaspiCatalogItem(Base):
+    """Снапшот каталога продавца на Kaspi (Коммит 11, файловая полоса).
+
+    Источник — Excel-прайс-лист, выгруженный из кабинета Kaspi
+    (Управление товарами → Прайс-лист → Скачать в Excel, гайд §5.1).
+    Нужен для двух вещей:
+      - матчинга наших товаров к существующим карточкам (анти-дубли:
+        гайд §6/§7.2 — дубль привязывается к карточке автоматически,
+        наш guard обновляет карточку по её SKU вместо создания новой);
+      - delist-guard: товары, отсутствующие в новом прайс-листе,
+        снимаются с продажи (гайд §5.2) — снапшот знает полный каталог.
+
+    Одна актуальная версия на пользователя: upload заменяет снапшот
+    целиком (delete + insert в services/kaspi_file_lane.replace_catalog).
+    pp — JSON вида {"PP1": 234 | "yes" | "no", ...} по колонкам §5.1.
+    """
+
+    __tablename__ = "kaspi_catalog_items"
+    __table_args__ = (
+        UniqueConstraint("user_id", "sku", name="uq_kaspi_catalog_item"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Артикул в системе продавца (колонка SKU прайс-листа Kaspi)
+    sku = Column(String(64), nullable=False, index=True)
+    model = Column(String(512), default="")
+    brand = Column(String(256), default="")
+    # Цена в тенге (целое число, как в прайс-листе)
+    price = Column(Integer, nullable=True)
+    # Остатки/доступность по складам PP1–PP5: число (остаток) | "yes"/"no"
+    pp = Column(JSON, default=dict)
+    # Дни предзаказа (0–30; None = без предзаказа)
+    preorder = Column(Integer, nullable=True)
+    uploaded_at = Column(DateTime, default=utcnow, index=True)
