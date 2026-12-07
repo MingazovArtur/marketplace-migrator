@@ -223,6 +223,25 @@ main { max-width: 980px; margin: 0 auto; padding: 0 1.5rem; }
   background: #fff;
   color: #1f2430;
 }
+/* Дельта 11.3: чекбокс согласия — подписка осознанная, без него сервер
+ * отвечает 400 CONSENT_REQUIRED; ссылка на /privacy — публичная политика
+ * 152-ФЗ (состав данных, сроки, права). */
+.waitlist .pack-consent {
+  flex-basis: 100%;
+  display: flex;
+  gap: 0.45rem;
+  align-items: flex-start;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  color: #4b5261;
+  cursor: pointer;
+}
+.waitlist .pack-consent input[type='checkbox'] {
+  margin: 0.15rem 0 0;
+  accent-color: #7000ff;
+  flex: none;
+}
+.waitlist .pack-consent a { color: #5b21b6; }
 .waitlist .pack-note { flex-basis: 100%; margin: 0.35rem 0 0; font-size: 0.9rem; color: #4b5261; }
 .waitlist .pack-note[data-ok='1'] { color: #0a7d33; font-weight: 600; }
 .waitlist .pack-note[data-ok='0'] { color: #b3261e; }
@@ -372,9 +391,10 @@ ${items}
     /* Коммит 16.1: pack-waitlist с формой email. Отправка — внешний
      * артефакт /seo-waitlist.js (генерация в build.mjs из
      * tools/seo/waitlist-script.mjs): CSP script-src 'self' запрещает
-     * инлайн-обработчики, поэтому форма сама ничего не шлёт. Событие
-     * pack_waitlist (whitelist в services/funnel.py) замеряет спрос
-     * на платные паки (Коммит 9) без его реализации. */
+     * инлайн-обработчики, поэтому форма сама ничего не шлёт.
+     * Дельта 11.3 (M2): подписка — на выделенный консент-эндпоинт
+     * POST /api/public/waitlist (waitlist_signups + consent_at),
+     * email в аналитический beacon больше не ходит. */
     case 'pack_form': {
       const campaign = esc(block.campaign || page.slug || '');
       /* Дельта 11.2: id="waitlist" — глубокие ссылки /pricing#waitlist
@@ -396,6 +416,10 @@ ${items}
               aria-label="Email для связи о пакетах"
             />
             <button type="submit" class="cta-btn">${esc(block.action || 'Сообщить о пакетах')}</button>
+            <label class="pack-consent">
+              <input type="checkbox" name="consent" required />
+              <span>Согласен на обработку email, чтобы узнать о запуске платных пакетов, — <a href="/privacy">политика конфиденциальности</a>.</span>
+            </label>
           </form>
           <p class="pack-note" data-pack-note hidden></p>
           <noscript>

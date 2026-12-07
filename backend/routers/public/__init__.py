@@ -1,9 +1,11 @@
 """Публичный превью-контур: анонимные роуты /api/public/* (Коммит 2).
 
 Структура пакета (по прецедентам routers/products/, routers/photos/):
-  - _preview.py — загрузка файла и сессии превью (POST/GET/target/columns)
-  - _claim.py   — перенос товаров в аккаунт (auth)
-  - _misc.py    — конфиг контура, эталонные sample-файлы, beacon-события
+  - _preview.py  — загрузка файла и сессии превью (POST/GET/target/columns)
+  - _claim.py    — перенос товаров в аккаунт (auth)
+  - _misc.py     — конфиг контура, эталонные sample-файлы, beacon-события
+  - _waitlist.py — лист ожидания паков: consent-подписка (Дельта 11.3,
+                   вместо PII в аналитике — находка M2 ревью 08.12)
 
 Общие свойства всех публичных ответов: Cache-Control: no-store, без
 Set-Cookie (аноним не должен получать куки сессии). CSRF-проверка в
@@ -17,10 +19,12 @@ from fastapi import APIRouter
 from routers.public._claim import router as claim_router
 from routers.public._misc import router as misc_router
 from routers.public._preview import router as preview_router
+from routers.public._waitlist import router as waitlist_router
 
 router = APIRouter(prefix="/api/public", tags=["Public preview"])
 router.include_router(preview_router)
 router.include_router(misc_router)
 router.include_router(claim_router)
+router.include_router(waitlist_router)
 
 __all__ = ["router"]

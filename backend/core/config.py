@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     PUBLIC_PAYLOAD_MAX_BYTES: int = 1_500_000
     PUBLIC_UPLOAD_PER_DAY: int = 5
     PUBLIC_FREE_SKU: int = 10
+    # Лист ожидания паков (Дельта 11.3): подписки в сутки с одного IP —
+    # считается каждая попытка (анти-инъекция чужих адресов)
+    PUBLIC_WAITLIST_PER_DAY: int = 5
     # Тизер пакетов для гейта (JSON-строка — как CORS_ORIGINS, чтобы .env
     # не требовал кавычек и экранирования)
     PUBLIC_PACKS_TEASER: str = (

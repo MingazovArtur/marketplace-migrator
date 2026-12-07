@@ -3,7 +3,9 @@
 GET  /api/public/config          — флаги, лимиты, площадки, гейт;
 GET  /api/public/sample?platform= — эталонный XLSX (static/samples),
                                    Cache-Control: public, max-age=604800;
-POST /api/public/event           — beacon клиентских событий (whitelist).
+POST /api/public/event           — beacon клиентских событий (whitelist);
+POST /api/public/waitlist        — consent-подписка листа ожидания
+                                   (Дельта 11.3 — отдельно, _waitlist.py).
 """
 
 import json
@@ -119,6 +121,17 @@ async def public_event(request: Request, response: Response, body: PublicEventRe
             detail=f"props слишком большой ({props_size} байт > "
             f"{funnel.CLIENT_PROPS_MAX_BYTES})",
         )
+
+    # Дельта 11.3 (M2): легаси-полоса pack_waitlist — серверный скраб props.
+    # Артефакт /seo-waitlist.js коммита 16.1 слал сюда {email, utm_campaign};
+    # копии закэшированы браузерами как immutable (до 30 дней с 07.12 —
+    # regex-локация nginx). Пока кэш не оборотился, событие остаётся в
+    # whitelist (метрика спроса не рвётся), но email и любые другие ключи
+    # ВЫБРАСЫВАЮТСЯ ДО записи: в product_events не попадает ни один адрес.
+    # Удалить полосу целиком — после 2027-01-08 (см. services/funnel.py).
+    if body.event == "pack_waitlist":
+        legacy_campaign = str(body.props.get("utm_campaign") or "").strip()[:128]
+        body.props = {"utm_campaign": legacy_campaign} if legacy_campaign else {}
 
     funnel.emit(body.event, token=body.token, request=request, props=body.props)
     return {"success": True}

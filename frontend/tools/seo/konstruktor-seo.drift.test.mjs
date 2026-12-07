@@ -8,7 +8,10 @@
  *     JSON-LD HowTo/FAQPage/BreadcrumbList и экранированными интерполяциями;
  *   - sitemap содержит 5 новых URL;
  *   - /pricing: форма pack_waitlist + внешний /seo-waitlist.js (CSP 'self');
- *   - артефакт public/seo-waitlist.js = генерация из waitlist-script.mjs.
+ *   - артефакт public/seo-waitlist.js = генерация из waitlist-script.mjs;
+ *   - Дельта 11.3 (M2): чекбокс согласия + ссылка на /privacy на форме,
+ *     артефакт шлёт подписку ТОЛЬКО на консент-эндпоинт /api/public/waitlist
+ *     (без beacon /api/public/event и без email в аналитике).
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -130,5 +133,23 @@ describe('Коммит 16.1: SEO-страницы конструктора', () 
     const html = readFileSync(join(DIST, 'pricing.html'), 'utf8');
     expect(html).toContain('Что будет платным'); // секция без объёмов и цен
     expect(html).toContain('id="waitlist"'); // анкер /pricing#waitlist
+  });
+
+  it('pricing: consent-подписка без PII в аналитике (Дельта 11.3, M2)', () => {
+    const html = readFileSync(join(DIST, 'pricing.html'), 'utf8');
+    // чекбокс согласия (обязателен: сервер без него — 400 CONSENT_REQUIRED)
+    // + ссылка на публичную политику 152-ФЗ
+    expect(html).toContain('name="consent"');
+    expect(html).toMatch(/pack-consent[\s\S]*?href="\/privacy"/);
+    // артефакт = генерация (перегенерирован вместе с источником)
+    const artifact = readFileSync(WAITLIST_ARTIFACT, 'utf8');
+    expect(artifact).toBe(renderWaitlistArtifact());
+    // подписка — ТОЛЬКО на выделенный консент-эндпоинт; beacon аналитики
+    // больше не используется (email не попадает в product_events.props)
+    expect(artifact).toContain("'/api/public/waitlist'");
+    expect(artifact).not.toContain('/api/public/event');
+    expect(artifact).toContain('consent: true');
+    // копия в dist-seo — та же (раздаёт nginx из корня)
+    expect(readFileSync(join(DIST, 'seo-waitlist.js'), 'utf8')).toBe(artifact);
   });
 });

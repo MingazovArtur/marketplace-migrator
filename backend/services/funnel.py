@@ -17,6 +17,13 @@ c2d3e4f5a6b7) + агрегация для админки (GET /api/admin/funnel)
 ip_hash = sha256(ip + SECRET_KEY)[:16] — уникальные посетители без
 хранения самих IP (152-ФЗ); SECRET_KEY уже есть в окружении, отдельная
 соль не заводится.
+
+Дельта 11.3 (находка M2): email_hash = sha256("email:" + email +
+SECRET_KEY)[:16] — тот же приём для адресов листа ожидания. Префикс
+"email:" в соли исключает коллизии/сшивку с ip_hash (разные домены
+входов не сравнимы между собой). Сырые email в product_events больше
+не попадают: подписка — только через POST /api/public/waitlist
+(waitlist_signups + consent), сюда — лишь псевдоним.
 """
 
 import hashlib
@@ -71,8 +78,15 @@ CLIENT_EVENT_WHITELIST = frozenset(
         # Коммит 10 (Uzum): спрос на «перенос под ключ» с SEO-страниц Uzum —
         # измеряем и после запуска бесплатных лимитов (waitlist-блок на страницах)
         "uzum_waitlist",
-        # Коммит 16.1: спрос на платные паки (форма email на /pricing —
-        # замер спроса на Коммит 9 без его реализации)
+        # Коммит 16.1: спрос на платные паки — форма email на /pricing.
+        # Дельта 11.3 (M2): email из beacon УДАЛЁН — новые артефакты шлют
+        # подписку на POST /api/public/waitlist (consent + waitlist_signups,
+        # эмит pack_waitlist с {utm_campaign, email_hash} — оттуда). Здесь —
+        # ВРЕМЕННАЯ легаси-полоса: старый артефакт /seo-waitlist.js закэширован
+        # браузерами как immutable (regex-локация nginx, 30 дней; точная
+        # локация с no-cache — в этом же патче, но уже выданные копии не
+        # отозвать). Роутер _misc.scrub пропускает только utm_campaign;
+        # удалить из whitelist — после 2027-01-08 (полный оборот кэша).
         "pack_waitlist",
     }
 )
@@ -86,6 +100,17 @@ def hash_ip(ip: str | None) -> str:
     if not ip:
         return ""
     return hashlib.sha256(f"{ip}:{settings.SECRET_KEY}".encode()).hexdigest()[:16]
+
+
+def hash_email(email: str) -> str:
+    """sha256("email:" + email + SECRET_KEY)[:16] — псевдоним адреса (11.3).
+
+    Как hash_ip, но с префиксом домена входа: ip_hash и email_hash не
+    сшиваются между собой (одна и та же строка-вход даёт разные хеши).
+    Используется ТОЛЬКО для funnel-props подписки (pack_waitlist) —
+    сырой email живёт в waitlist_signups, не в аналитике.
+    """
+    return hashlib.sha256(f"email:{email}:{settings.SECRET_KEY}".encode()).hexdigest()[:16]
 
 
 def emit(
@@ -179,8 +204,6 @@ def funnel_summary(days: int = 14) -> dict:
             "constructor_session_to_card": _ratio(
                 "constructor_card_created", "constructor_session_start"
             ),
-            "constructor_card_to_export": _ratio(
-                "constructor_export", "constructor_card_created"
-            ),
+            "constructor_card_to_export": _ratio("constructor_export", "constructor_card_created"),
         },
     }

@@ -535,9 +535,7 @@ class KaspiCatalogItem(Base):
     """
 
     __tablename__ = "kaspi_catalog_items"
-    __table_args__ = (
-        UniqueConstraint("user_id", "sku", name="uq_kaspi_catalog_item"),
-    )
+    __table_args__ = (UniqueConstraint("user_id", "sku", name="uq_kaspi_catalog_item"),)
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(
@@ -554,3 +552,35 @@ class KaspiCatalogItem(Base):
     # Дни предзаказа (0–30; None = без предзаказа)
     preorder = Column(Integer, nullable=True)
     uploaded_at = Column(DateTime, default=utcnow, index=True)
+
+
+class WaitlistSignup(Base):
+    """Лист ожидания платных паков (Дельта 11.3, находка M2 ревью 08.12).
+
+    До 11.3 email с формы /pricing уходил beacon-ом в product_events.props —
+    аналитическую таблицу без consent/retention, через публичный эндпоинт
+    (любой мог вписать туда чужой email). Теперь подписка — осознанное
+    действие: чекбокс согласия на форме, выделенный эндпоинт
+    POST /api/public/waitlist (валидация + rate-limit 5/сутки/IP), email
+    живёт ТОЛЬКО здесь и только с датой согласия; в аналитику уходит
+    псевдоним email_hash (sha256, как ip_hash у ProductEvent) и utm_campaign.
+
+    Дубль email → 200 идемпотентно: строка не трогается — первая запись и
+    её consent_at юридически значимы, повторные submit ничего не меняют.
+
+    Retention/purge (docs/engineering.md §19, публичная политика /privacy):
+    хранение ≤ 12 месяцев с момента подписки; удаление по запросу
+    пользователя — scripts/purge_waitlist.py --email; плановая чистка —
+    --retention-months. utm — только метка кампании, не ПДн профиля.
+    """
+
+    __tablename__ = "waitlist_signups"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # Нормализованный адрес (strip + lower) — уникальность и идемпотентность
+    email = Column(String(254), nullable=False, unique=True, index=True)
+    # Момент согласия (чекбокс на форме) — доказательство волеизъявления
+    consent_at = Column(DateTime, default=utcnow, nullable=False)
+    # Метка источника: {"utm_campaign": "..."} — без ПДн
+    utm = Column(JSON, default=dict)
+    created_at = Column(DateTime, default=utcnow, index=True)

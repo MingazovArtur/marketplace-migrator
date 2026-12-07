@@ -104,6 +104,15 @@ server {
         include /etc/nginx/conf.d/security-headers.inc;
     }
 
+    # Дельта 11.3: /seo-waitlist.js — НЕхэшируемый артефакт, точное
+    # совпадение = приоритетнее regex-локации immutable ниже (правки
+    # артефакта должны доехать до клиентов, паритет с default.conf)
+    location = /seo-waitlist.js {
+        root /usr/share/nginx/html;
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/conf.d/security-headers.inc;
+    }
+
     # Статика фронта с долгим кэшем (С-6: security-заголовки — явно,
     # свой add_header отменяет наследование с уровня server)
     location ~* \.(js|css|png|jpg|jpeg|svg|woff2?)$ {

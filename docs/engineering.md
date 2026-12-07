@@ -795,6 +795,7 @@ git push --force --mirror
 | M1 (review 08.12) | средний | SEO-копия обещала «первые 10 SKU бесплатно» и паки 100/990, 500/2 490, 2 000/6 990 ₽ — биллинга и лимита нет | закрыто | 0056 (Дельта 11.2): копия 6 посадочных perenos-* и /pricing переписана без цен; «/pricing исчезла из pages.json» — находка частично ложная (slug непрерывно в pages.json, проверено по 0045→0055); «SPA PricingPage» не существует — форма на статике |
 | L1 (review 08.12) | низкий | Авто-режим COOKIE_SECURE: prod-.env с http-адресами → Secure=false, предупреждение не говорит, что чинить | закрыто | 0056: предупреждения называют https в PUBLIC_URL/CORS_ORIGINS + COOKIE_SECURE=true, тесты усилены, deploy-минимум — §18 |
 | L2 (review 08.12) | низкий | Переписанная история ломает базу diff-ревью | закрыто | анкер-тег review-2026-12-08 на проверенной голове 49cfc5a; конвенция тегов — §18 |
+| M2 (review 08.12) | средний | PII в аналитике: /seo-waitlist.js клал email в props события pack_waitlist (product_events — таблица без consent/retention), эндпоинт публичный → инъекция чужих email | закрыто | 0057 (Дельта 11.3): выделенный консент-эндпоинт POST /api/public/waitlist + waitlist_signups(email unique, consent_at, utm, created_at); в funnel — только {utm_campaign, email_hash}; rate-limit 5/сутки/IP (каждая попытка); легаси-beacon скрабится до {utm_campaign} до оборота immutable-кэша артефакта (≤ 2027-01-08); nginx: точная локация no-cache для /seo-waitlist.js — §19 |
 
 Правило: новая находка ревью попадает в таблицу в тот же день, закрывший
 коммит — в колонку «Чем закрыто». Отложенные пункты переносятся в
@@ -817,7 +818,8 @@ git push --force --mirror
 | POST /api/public/preview/{token}/columns | нет | 30/min/IP | маппинг unknown-шаблона |
 | POST /api/public/preview/{token}/claim | да | 10/min/user | перенос в аккаунт (идемпотентен) |
 | GET /api/public/sample?platform= | нет | 30/min/IP | эталонный XLSX (кэш неделя) |
-| POST /api/public/event | нет | 60/min/IP | beacon клиентских событий |
+| POST /api/public/event | нет | 60/min/IP | beacon клиентских событий (pack_waitlist — легаси-скраб, §19) |
+| POST /api/public/waitlist | нет | 5/day/IP (каждая попытка) | consent-подписка листа ожидания паков (Дельта 11.3) |
 | GET /api/admin/funnel?days=14 | admin | — | сводка воронки |
 
 Все публичные ответы: `Cache-Control: no-store`, без Set-Cookie. Суточный
@@ -1373,3 +1375,94 @@ git tag -a review-$(date +%F) -m 'ревью <кратко>' && git push origin 
   `test_explicit_false_public_http_domain_warns_and_passes` —
   предупреждение обязано называть PUBLIC_URL и COOKIE_SECURE=true;
 - curl /pricing → 200 + H1 «Тарифы» (статика dist-seo, nginx $uri.html).
+
+## 19. Дельта 11.3 (ревью 08.12): waitlist без PII в аналитике
+
+### Находка M2
+
+Артефакт `/seo-waitlist.js` (Коммит 16.1) отправлял submit формы
+/pricing beacon-ом в `POST /api/public/event` с props
+`{email, utm_campaign}` — email попадал в `product_events.props`:
+аналитическая таблица без consent-поля и retention-политики, при этом
+эндпоинт публичный — спамер мог вписывать в журнал чужие адреса
+(«инъекция» PII от имени жертв). Формально: обработка ПДн без
+волеизъявления (152-ФЗ) в таблице, которую никто не чистит.
+
+### Решение: выделенная консент-подписка
+
+**Таблица `waitlist_signups`** (миграция `e6f7a8b9c0d1`):
+`email` (нормализованный strip+lower, UNIQUE — уникальность и есть
+идемпотентность), `consent_at` (момент согласия — доказательство
+волеизъявления), `utm` (только метка кампании), `created_at`.
+
+**Эндпоинт `POST /api/public/waitlist`** (`routers/public/_waitlist.py`,
+в `services/waitlist.py`): порядок проверок — rate-limit (5/сутки/IP,
+`PUBLIC_WAITLIST_PER_DAY`, счётчик КАЖДОЙ попытки, как у загрузок
+превью: аноним не должен бесплатно перебирать чужие адреса) → валидация
+email (400 `INVALID_EMAIL`) → consent (400 `CONSENT_REQUIRED`, ключ
+без default — отсутствие флага это «нет согласия», не 422) → запись.
+Дубль → 200 идемпотентно, строка НЕ трогается (первая запись и её
+consent_at юридически значимы); первая запись → 201. Тела ответов
+одинаковые `{success: true}` — перечислить подписчиков по ответу
+нельзя. Redis недоступен → 503 `PUBLIC_STORE_UNAVAILABLE` (fail-closed:
+без анти-спам щита подписки не принимаем).
+
+**Воронка**: `pack_waitlist` эмитится роутером ТОЛЬКО на новую запись,
+props = `{utm_campaign, email_hash}`; `email_hash` =
+sha256("email:"+email+SECRET_KEY)[:16] (`funnel.hash_email` — тот же
+приём, что ip_hash, префикс домена входа исключает сшивку хешей между
+собой). Сырой email в `product_events` больше не попадает.
+
+### Легаси-полоса beacon (временная)
+
+Старый артефакт закэширован браузерами как `public, immutable` на 30
+дней (regex-локация статики §«Статика с долгим кэшем» — имя файла не
+хэшируется, ошибки кэширования не инвалидируются). Выданные копии не
+отозвать, поэтому `pack_waitlist` ОСТАЁТСЯ в CLIENT_EVENT_WHITELIST,
+но роутер `/api/public/event` скрабит props до `{utm_campaign}` (≤128
+символов): метрика спроса не рвётся, ни один адрес в БД не попадает.
+**Удалить полосу (событие из whitelist + скраб) — после 2027-01-08**,
+когда кэш коммита 16.1 гарантированно оборотился.
+
+### nginx: кэш нехэшируемого артефакта
+
+Оба конфига (`default.conf`, `https.conf.disabled`) получили точную
+локацию `location = /seo-waitlist.js` с `Cache-Control: no-cache`
+(приоритет точного совпадения над regex): правки артефакта теперь
+доезжают до клиентов при следующей загрузке страницы, а не через 30
+дней. Урок на будущее: immutable — только для файлов с хэшем в имени.
+
+### Retention / purge (реестр 152-ФЗ)
+
+- **Состав данных** (политика /privacy, п. 2.4): email листа ожидания —
+  адрес с формы на /pricing с явного согласия (дата фиксируется),
+  цель — уведомление о запуске платных пакетов.
+- **Срок хранения** (политика /privacy, п. 4): ≤ 12 месяцев с момента
+  подписки; уведомление о запуске паков либо отправлено, либо адрес
+  неактуален.
+- **Purge по запросу** (политика /privacy, п. 6 — права субъекта):
+  `docker compose exec backend python scripts/purge_waitlist.py
+  --email <адрес>` (+ `--dry-run`); плановая чистка — `--retention-months
+  12`. Скрипт печатает удаляемые строки (email, consent_at, utm) — след
+  операции остаётся в логах контейнера.
+- Воронка (product_events) ПДн не содержит: ip_hash и email_hash —
+  псевдонимы под солью SECRET_KEY, retention журнала — как у журнальных
+  данных (≤ 12 месяцев, п. 4 политики).
+
+### Тесты и приёмка
+
+- e2e `tests/e2e/test_waitlist_flow.py`: 201/200-идемпотентность дубля,
+  400 INVALID_EMAIL (в т.ч. мусор без собаки/TLD), 400 CONSENT_REQUIRED
+  (отсутствие ключа = False), 429 RATE_LIMITED с Retry-After на 6-й
+  попытке, счётчик считает невалидные попытки, props события — только
+  {utm_campaign, email_hash} и без сырого email, легаси-beacon скрабится,
+  Redis down → 503;
+- юнит `tests/test_funnel_whitelist.py`: pack_waitlist остаётся в
+  клиентском whitelist (легаси-полоса, см. выше) + контракт hash_email
+  (16 hex, детерминизм, отличие от hash_ip того же входа);
+- drift-гейт `konstruktor-seo.drift.test.mjs`: pricing.html содержит
+  чекбокс consent и ссылку на /privacy; артефакт шлёт только на
+  /api/public/waitlist, /api/public/event в нём отсутствует, копия в
+  dist-seo идентична;
+- curl POST /api/public/waitlist: дубль → 200, без consent → 400
+  CONSENT_REQUIRED, 6-я попытка с IP → 429 + Retry-After.
