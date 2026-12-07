@@ -70,10 +70,14 @@ services:
       - .env
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-production}
-      # R50: secure-by-default — если флаг забыли в .env, compose сам
-      # подставляет true (прод за HTTPS, см. deploy/https); явное
-      # COOKIE_SECURE=false из .env уважается (интерполяция читает .env).
-      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # R54: авто-режим — COOKIE_SECURE из environment УБРАН. Значение
+      # приходит ТОЛЬКО из .env (env_file выше): задан — уважается как явное,
+      # не задан — backend резолвит сам (https-домен в PUBLIC_URL/CORS_ORIGINS
+      # → Secure включён автоматически; локальный/http-стенд → выключен с
+      # предупреждением). R50-дефолт «:-true» ломал вход на http-стендах без
+      # HTTPS: браузер отвергает Secure-куки по http. Явный false при
+      # https-домене — осознанная небезопасная конфигурация, backend
+      # откажется стартовать (R44/F3).
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}

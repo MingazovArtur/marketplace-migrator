@@ -184,6 +184,17 @@ async def reset_password(
     db_user.token_version = (db_user.token_version or 0) + 1
     await db.commit()
 
+    # R54: сброс пароля снимает per-account локдаун логина (R51-5). Иначе
+    # обещание из текста 429 «…или восстановите пароль» не выполнялось:
+    # сбросив пароль, пользователь ещё 15 минут получал 429 по счётчику
+    # старых неудач. Ошибки Redis не роняют сброс.
+    try:
+        from routers.auth import _clear_failed_logins
+
+        await asyncio.to_thread(_clear_failed_logins, db_user.username)
+    except Exception as e:  # noqa: BLE001 — локдаун истечёт по TTL сам
+        logger.warning("Не удалось снять локдаун входа после сброса пароля: %s", e)
+
     ip = get_client_ip(request)
     await asyncio.to_thread(
         log_access,

@@ -213,8 +213,29 @@ limiter = Limiter(
 
 
 async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
-    """Обработчик превышения лимита."""
+    """Обработчик превышения лимита.
+
+    R54: 429 на /api/auth/* больше НЕ эскалирует в бан IP. Инцидент 07.12:
+    пользователь, у которого «не логинится», перебирает пароль чаще 5 раз в
+    минуту; каждый 429 записывал нарушение, 3 нарушения/час банили IP на 15
+    минут, 10/день — на СУТОКИ. Итог — «постоянно не могу зайти» при живом
+    и исправном пароле. Пер-аккаунтный локдаун (routers/auth.py, 20 неудач
+    / 15 мин по ИМЕНИ аккаунта) — основная защита от брутфорса конкретного
+    логина, IP-бан на auth-эндпоинтах только наказывает легитимных. Остальные
+    пути (миграции, импорт, публичный контур) эскалируют как раньше.
+    """
     identifier = get_user_identifier(request)
+
+    if request.url.path.startswith("/api/auth/"):
+        logger.warning(
+            f"⚠️ Auth rate limit: {request.method} {request.url.path} | "
+            f"{identifier} | limit={exc.detail} (без бана IP, R54)"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Слишком много попыток: {exc.detail}. Повторите через минуту.",
+        )
+
     record_violation(identifier)
 
     logger.warning(

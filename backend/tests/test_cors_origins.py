@@ -4,11 +4,20 @@ _build_cors_origins (main.py) строит список допустимых ori
 dev-адреса (localhost:5173/3000 и их 127.0.0.1-пары) допустимы
 только вне production. Smoke-тест проверяет реальный middleware
 (в conftest ENVIRONMENT=test → dev-origins включены).
+
+R54: локальный стенд с ENVIRONMENT=production (.env от прода) — не
+боевой деплой: dev-origins в нём оставляются, иначе фронт на
+localhost:5173 получал CORS-блокировку — «Failed to fetch» (инцидент
+07.12). Классификацию стенда делает core.config.is_local_deployment.
 """
+
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from main import _build_cors_origins, app
+
+MAIN_PY = Path(__file__).resolve().parent.parent / "main.py"
 
 LOCAL_ORIGINS = [
     "http://localhost:5173",
@@ -59,3 +68,13 @@ def test_preflight_from_dev_origin_allowed():
     assert resp.status_code == 200
     assert resp.headers["access-control-allow-origin"] == "http://localhost:5173"
     assert resp.headers["access-control-allow-credentials"] == "true"
+
+
+def test_main_py_keeps_dev_origins_for_local_prod_stand():
+    """R54 (страховка от потери логики при рефакторинге): main.py обязан
+    распознавать локальный стенд с ENVIRONMENT=production и оставлять
+    dev-origins в CORS — инцидент 07.12: прод-.env на localhost-стенде
+    резал CORS, фронт показывал «Failed to fetch» при живом backend."""
+    source = MAIN_PY.read_text(encoding="utf-8")
+    assert "_PROD_LOCAL_STAND" in source
+    assert "is_local_deployment(settings)" in source

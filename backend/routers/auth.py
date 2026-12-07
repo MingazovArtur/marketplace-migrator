@@ -233,6 +233,17 @@ def login(payload: UserLogin, request: Request):
         _assert_not_locked(payload.username)
 
         if not user or not verify_password(payload.password, user.hashed_password):
+            # R54: причина отказа — ТОЛЬКО в серверный лог (клиент получает
+            # общий «Неверный логин или пароль» — без oracle на существование
+            # аккаунта). При разборе инцидентов «не могу войти» этой записи
+            # достаточно, чтобы отделить опечатку/раскладку от бана/блокировки.
+            reason = "нет такого пользователя" if user is None else "пароль не подошёл"
+            logger.warning(
+                "Отказ входа: username=%r ip=%s причина=%s",
+                payload.username,
+                ip,
+                reason,
+            )
             log_access(username=payload.username, action="login_failed", ip=ip, user_agent=ua)
             _register_failed_login(payload.username)
             raise HTTPException(

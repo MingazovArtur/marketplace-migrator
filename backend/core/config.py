@@ -5,6 +5,7 @@
 и файла .env через pydantic-settings. В коде секретов НЕТ.
 """
 
+import ipaddress
 import json
 import logging
 from functools import lru_cache
@@ -42,9 +43,22 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"  # development | production
 
     # --- Куки аутентификации ---
-    # Secure-флаг: включать ТОЛЬКО после настройки HTTPS (иначе браузер не примет куку по HTTP)
-    COOKIE_SECURE: bool = False
+    # R54: tri-state. None (не задан в .env) — авто-режим: резолвится
+    # на старте HTTP-приложения (ensure_production_security) по схеме
+    # публичных адресов: https → true, localhost/LAN → false.
+    # Явное true/false всегда перекрывает авто-режим.
+    COOKIE_SECURE: bool | None = None
     COOKIE_SAMESITE: str = "lax"
+
+    @field_validator("COOKIE_SECURE", mode="before")
+    @classmethod
+    def _parse_cookie_secure(cls, v):
+        """Пустая строка («COOKIE_SECURE=» без значения в .env) = флаг
+        не задан → авто-режим (None). Иначе bool("") валит валидацию
+        tri-state поля и роняет весь старт приложения."""
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return v
 
     # --- Безопасность (секреты) ---
     SECRET_KEY: str = DEV_SECRET_FALLBACK
@@ -254,6 +268,13 @@ class Settings(BaseSettings):
         # происходит только при старте main.py.
         if self.SECRET_KEY == DEV_SECRET_FALLBACK:
             logger.warning("⚠️ Используется DEV-значение SECRET_KEY. Задайте SECRET_KEY в .env!")
+
+        # R54: вне production авто-режим (None) резолвится сразу в False —
+        # роутеры и тесты всегда видят bool. В production None сохраняется
+        # до ensure_production_security(): только точка входа HTTP-приложения
+        # знает, локальный это стенд или публичный домен.
+        if self.ENVIRONMENT != "production" and self.COOKIE_SECURE is None:
+            self.COOKIE_SECURE = False
         return self
 
 
@@ -264,6 +285,70 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+
+# ---------------------------------------------------------------------------
+# R54: локальный стенд или публичный деплой?
+# ---------------------------------------------------------------------------
+# Инцидент 07.12: локальный docker compose с .env от прода (ENVIRONMENT=
+# production, COOKIE_SECURE не задан) — backend падал на старте с
+# RuntimeError «требует COOKIE_SECURE=true», фронт показывал «Failed to
+# fetch», войти было невозможно. При этом Secure-куки по http://localhost
+# в лучшем случае бессмысленны: автоопределение лучше аварийного стопа.
+
+_LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"}
+
+
+def _host_is_local(host: str | None) -> bool:
+    """localhost / loopback / приватная сеть / отсутствующий хост — «локально»."""
+    if not host:
+        return True
+    host = host.strip().lower().rstrip(".")
+    if host in _LOCAL_HOSTNAMES:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback
+    except ValueError:
+        pass
+    return host.endswith(".local") or host.endswith(".internal")
+
+
+def _iter_public_urls(cfg: "Settings"):
+    """Все заданные публичные адреса конфига: PUBLIC_URL, CORS_ORIGINS, APP_DOMAIN."""
+    yield cfg.PUBLIC_URL
+    yield from cfg.CORS_ORIGINS or []
+    if cfg.APP_DOMAIN:
+        # APP_DOMAIN может быть и «домен», и «https://домен» — нормализуем
+        yield cfg.APP_DOMAIN if "://" in cfg.APP_DOMAIN else f"http://{cfg.APP_DOMAIN}"
+
+
+def is_local_deployment(cfg: "Settings | None" = None) -> bool:
+    """Все публичные адреса — локальные (localhost/loopback/приватная сеть)?
+
+    Пустой конфиг (ничего не задано) считается локальным: дефолты настроек
+    указывают на localhost. Как только среди адресов есть публичный домен/IP
+    или https-схема — деплой считается боевым.
+    """
+    cfg = cfg if cfg is not None else settings
+    for url in _iter_public_urls(cfg):
+        if not url:
+            continue
+        try:
+            host = urlparse(str(url)).hostname
+        except ValueError:
+            continue
+        if not _host_is_local(host):
+            return False
+    return True
+
+
+def _has_https_public_url(cfg: "Settings") -> bool:
+    """Хоть один публичный адрес настроен по https (сайт за HTTPS)."""
+    for url in _iter_public_urls(cfg):
+        if url and urlparse(str(url)).scheme == "https":
+            return True
+    return False
 
 
 def ensure_production_security(s: "Settings | None" = None) -> None:
@@ -277,8 +362,14 @@ def ensure_production_security(s: "Settings | None" = None) -> None:
 
       * migrate / celery / CLI — работают с любым .env (миграцию можно
         накатить даже посреди инцидента с конфигом);
-      * main.py — fail-fast ДО приёма трафика: прод без секретов и без
-        Secure-кук не стартует (R44/F3, чеклист HTTPS-GO-LIVE).
+      * main.py — гейт ДО приёма трафика.
+
+    R54: гейт COOKIE_SECURE больше не роняет приложение вслепую. Флаг
+    стал tri-state (None = авто): если он не задан в .env, значение
+    выводится из контекста деплоя и ЛОГИРУЕТСЯ. Аварийный отказ старта
+    остался ровно для одного случая — явный COOKIE_SECURE=false при
+    ENVIRONMENT=production на публичном https-домене (осознанная
+    небезопасная конфигурация, R44/F3).
     """
     cfg = s if s is not None else settings
     if cfg.ENVIRONMENT != "production":
@@ -288,14 +379,53 @@ def ensure_production_security(s: "Settings | None" = None) -> None:
             "ENVIRONMENT=production, но SECRET_KEY (или JWT_SECRET) не задан. "
             "Укажите SECRET_KEY в .env или переменной окружения."
         )
-    # R44 (F3 ревью): прод работает за HTTPS (deploy/https) — кука без
-    # Secure уезжает на http-запросах до редиректа 301. Fail-fast, чтобы
-    # забытый .env-флаг не разворачивался молча.
-    if not cfg.COOKIE_SECURE:
-        raise RuntimeError(
-            "ENVIRONMENT=production требует COOKIE_SECURE=true: сайт работает "
-            "за HTTPS, кука без флага Secure отправляется и по http до "
-            "редиректа. Добавьте COOKIE_SECURE=true в .env."
+
+    local = is_local_deployment(cfg)
+
+    if cfg.COOKIE_SECURE is None:
+        # Авто-режим (R54): флага нет в .env — выводим из контекста.
+        if _has_https_public_url(cfg):
+            cfg.COOKIE_SECURE = True
+            logger.info(
+                "COOKIE_SECURE не задан: включён АВТОМАТИЧЕСКИ — среди "
+                "PUBLIC_URL/CORS_ORIGINS есть https-адрес (сайт за HTTPS)."
+            )
+        elif local:
+            cfg.COOKIE_SECURE = False
+            logger.warning(
+                "⚠️ ENVIRONMENT=production на локальном стенде (все адреса — "
+                "localhost/приватные): COOKIE_SECURE выключен автоматически "
+                "(Secure-куки не работают по http://localhost — иначе вход "
+                "станет невозможен). Для боевого деплоя за HTTPS задайте "
+                "COOKIE_SECURE=true и публичный домен в PUBLIC_URL."
+            )
+        else:
+            cfg.COOKIE_SECURE = False
+            logger.warning(
+                "⚠️ COOKIE_SECURE не задан, публичный домен работает по http "
+                "(без HTTPS): кука уходит без флага Secure. Включите HTTPS "
+                "и COOKIE_SECURE=true (deploy/https, setup-https.sh)."
+            )
+        return
+
+    # Явное значение в .env — уважаем, но проверяем против контекста.
+    if cfg.COOKIE_SECURE is False and not local:
+        if _has_https_public_url(cfg):
+            # R44 (F3): прод за HTTPS с осознанно выключенным Secure-флагом —
+            # кука уезжает на http-запросах до редиректа 301. Именно этот
+            # случай гейтился с самого R44.
+            raise RuntimeError(
+                "ENVIRONMENT=production с явным COOKIE_SECURE=false при "
+                "https-домене: кука без флага Secure отправляется и по http "
+                "до редиректа. Уберите флаг (включится авто-режим) или "
+                "задайте COOKIE_SECURE=true."
+            )
+        # Публичный домен без HTTPS: false — единственное рабочее значение
+        # (Secure-куки по http браузер отвергнет), предупреждаем и пускаем.
+        logger.warning(
+            "⚠️ COOKIE_SECURE=false при ENVIRONMENT=production и публичном "
+            "домене без HTTPS. Включите HTTPS (deploy/https, setup-https.sh) "
+            "и переведите куки на Secure."
         )
 
 

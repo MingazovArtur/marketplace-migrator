@@ -83,6 +83,18 @@ def set_password(login: str, new_password: str) -> bool:
         user.token_version = (user.token_version or 0) + 1
         db.commit()
 
+        # R54: смена пароля снимает per-account локдаун логина (R51-5,
+        # 20 неудач / 15 мин). Иначе «восстановите пароль» из текста 429
+        # не работало: после смены счётчик старых неудач ещё жил в Redis.
+        # Ошибки Redis не роняют смену пароля — локдаун истечёт по TTL.
+        try:
+            from core.rate_limit import delete_counter
+            from routers.auth import _login_fail_key
+
+            delete_counter(_login_fail_key(user.username))
+        except Exception as e:  # noqa: BLE001
+            print(f"   ⚠️ Локдаун входа не снят (Redis недоступен?): {e}")
+
         print("✅ Пароль обновлен")
         print(f"   Username: {user.username}")
         print(f"   Email: {user.email}")

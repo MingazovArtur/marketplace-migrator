@@ -46,8 +46,22 @@ export const getAuthHeaders = () => ({ ...csrfHeaders() });
  */
 const AUTH_URL_PREFIX = `${API_URL}/auth/`;
 
+/* R54 (инцидент 07.12): сетевой сбой — backend недоступен / CORS-блокировка /
+ * DNS — fetch бросает TypeError с браузерным «Failed to fetch» (EN). Этот
+ * сырой текст показывался пользователю прямо в модалке входа. Заменяем на
+ * понятный русский — одинаково для всех вызовов API через doFetch. */
+const NETWORK_ERROR_TEXT = 'Сервер недоступен. Проверьте подключение и попробуйте позже.';
+
 export async function doFetch(url, options = {}) {
-  const res = await fetch(url, { credentials: 'include', ...options });
+  let res;
+  try {
+    res = await fetch(url, { credentials: 'include', ...options });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(NETWORK_ERROR_TEXT);
+    }
+    throw err;
+  }
   if (res.status === 401 && !url.startsWith(AUTH_URL_PREFIX)) {
     window.dispatchEvent(new CustomEvent('auth:expired', { detail: { url } }));
   }

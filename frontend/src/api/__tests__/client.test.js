@@ -118,4 +118,20 @@ describe('doFetch: централизованная обработка 401 (R30,
       credentials: 'include',
     });
   });
+
+  it('R54: сетевой сбой fetch → понятная ошибка вместо «Failed to fetch»', async () => {
+    // Браузер при недоступном сервере/CORS rejects с TypeError('Failed to fetch')
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+
+    await expect(doFetch(`${API_URL}/auth/login`, { method: 'POST' })).rejects.toThrow(
+      'Сервер недоступен. Проверьте подключение и попробуйте позже.'
+    );
+  });
+
+  it('R54: прочие ошибки fetch (например, AbortError) проходят как есть', async () => {
+    const abort = new DOMException('The operation was aborted.', 'AbortError');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw abort; }));
+
+    await expect(doFetch(`${API_URL}/products`)).rejects.toBe(abort);
+  });
 });

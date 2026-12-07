@@ -1,10 +1,15 @@
 """Тесты гейтов конфига: плейсхолдеры CHANGE_ME, сверка паролей БД (R-35)
-и прод-гейты безопасности SECRET_KEY/COOKIE_SECURE (R44 → R50).
+и прод-гейты безопасности SECRET_KEY/COOKIE_SECURE (R44 → R50 → R54).
 
 R50: гейты "прод без SECRET_KEY" и "прод без COOKIE_SECURE" переехали из
 model_validator Settings в ensure_production_security() — её вызывает только
 main.py. Причина: Settings импортируют alembic (one-shot сервис migrate) и
 celery-воркеры; HTTP-флаги не должны блокировать миграции БД.
+
+R54: COOKIE_SECURE стал tri-state (None = авто-режим). Гейт больше не
+роняет старт вслепую: не заданный флаг выводится из контекста деплоя
+(https-домен → Secure включён; localhost/LAN → выключен с предупреждением).
+Отказ старта остался только для явного false при https-домене (R44/F3).
 
 Стиль проекта: чистые юнит-тесты — Settings собирается с явными kwargs
 поверх тестового окружения из conftest (env > .env > дефолты < kwargs).
@@ -103,14 +108,18 @@ def test_matching_passwords_no_warning(caplog):
 def test_production_settings_constructible_without_cookie_secure():
     """R50 (главный фикс): ENVIRONMENT=production без COOKIE_SECURE больше не
     валит Settings при импорте — первым его импортирует alembic в one-shot
-    сервисе migrate, и весь стек не поднимался из-за флага HTTP-кук."""
+    сервисе migrate, и весь стек не поднимался из-за флага HTTP-кук.
+
+    R54: в production None сохраняется до ensure_production_security() —
+    только точка входа HTTP-приложения знает, локальный это стенд или
+    публичный домен."""
     settings = Settings(
         ENVIRONMENT="production",
         JWT_SECRET="real-secret-token-hex-32-bytes",
         DATABASE_URL="postgresql+psycopg2://u:realpass@db:5432/x",
         POSTGRES_PASSWORD="realpass",
     )
-    assert settings.COOKIE_SECURE is False  # объект собран, гейт отложен
+    assert settings.COOKIE_SECURE is None  # авто-режим: резолвится на старте main.py
 
 
 def test_production_settings_constructible_with_dev_secret():
@@ -129,20 +138,6 @@ def test_production_settings_constructible_with_dev_secret():
 # ---------------------------------------------------------------------------
 # R44 → R50: fail-fast гейты прода — ensure_production_security()
 # ---------------------------------------------------------------------------
-
-def test_production_without_cookie_secure_fails_fast_on_app_start():
-    """Прод за HTTPS — кука без Secure не должна стартовать молча
-    (R44/F3), но теперь ошибка поднимается при старте main.py, а не
-    при импорте Settings."""
-    settings = Settings(
-        ENVIRONMENT="production",
-        JWT_SECRET="real-secret-token-hex-32-bytes",
-        DATABASE_URL="postgresql+psycopg2://u:realpass@db:5432/x",
-        POSTGRES_PASSWORD="realpass",
-    )
-    with pytest.raises(RuntimeError, match="COOKIE_SECURE"):
-        ensure_production_security(settings)
-
 
 def test_production_dev_secret_fails_fast_on_app_start():
     settings = Settings(
