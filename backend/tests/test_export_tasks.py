@@ -105,7 +105,9 @@ def test_task_writes_file_and_returns_metadata(exports_dir, fake_generator, fake
 
     files = list(exports_dir.iterdir())
     assert len(files) == 1
-    assert files[0].name.startswith(res["file_path"].split("/")[-1].split("_")[0])
+    # Path().name — кросс-платформенно: на Windows str(file_path) содержит
+    # обратные слэши, split('/') не отрезал каталог и startswith падал
+    assert files[0].name.startswith(Path(res["file_path"]).name.split("_")[0])
     assert files[0].read_bytes() == b"XLSX-BYTES"
 
 

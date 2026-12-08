@@ -652,10 +652,19 @@ class TestPricelistDiffPreview:
 
 
 def _uid_of(headers):
-    import jwt as pyjwt
+    # python-jose — тот же декодер, что кодирует токены в core/auth.py
+    # (PyJWT в requirements-test.txt отсутствует: ModuleNotFoundError на машине
+    # разработчика без ручной установки; jose гарантированно установлен,
+    # его импортирует само приложение).
+    from jose import JWTError, jwt
 
     from core.config import settings
 
     token = headers["Authorization"].removeprefix("Bearer ")
-    payload = pyjwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    try:
+        payload = jwt.decode(
+            token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
+        )
+    except JWTError as e:  # pragma: no cover — e2e-токены всегда валидны
+        raise AssertionError(f"e2e-токен не декодируется: {e}") from e
     return int(payload["sub"])

@@ -33,3 +33,22 @@ _UNIT_DB = Path(tempfile.gettempdir()) / "mm-unit-tests.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_UNIT_DB}"
 os.environ["SECRET_KEY"] = "test-secret-key-for-ci-only"
 os.environ["ENVIRONMENT"] = "test"
+
+# Патч 0061: домены деплоя не должны утекать из .env машины разработчика
+# в юнит-тесты. Settings читает env_file=(".env", "../.env") — после
+# HTTPS go-live в .env появились PUBLIC_URL/APP_DOMAIN/CORS_ORIGINS с
+# публичным доменом, и is_local_deployment() на «чистых» Settings(...)
+# переставал считать стенд локальным: падали R54-тесты авто-режима
+# COOKIE_SECURE (ожидается предупреждение про «локальном стенде», приходило
+# — про публичный http-домен) и классификация LAN-адресов. Хард-сет
+# значений РАВНЫХ дефолтам кода делает тесты детерминированными на любой
+# машине (приоритет pydantic-settings: kwargs теста > os.environ > .env —
+# тесты, задающие домены явно, по-прежнему побеждают).
+os.environ["PUBLIC_URL"] = "http://localhost:5173"  # = дефолт Settings
+os.environ["APP_DOMAIN"] = ""  # = дефолт (пусто → адрес не участвует)
+os.environ["CORS_ORIGINS"] = ""  # = дефолт (парсер даёт [])
+os.environ["COOKIE_SECURE"] = ""  # = дефолт (пусто → None → авто-режим)
+# JWT_SECRET из корневого .env (docker compose) подменял SECRET_KEY в тестах
+# с DEV-фолбэком (валидатор: SECRET_KEY==DEV_SECRET_FALLBACK and JWT_SECRET)
+# и ломал два гейт-теста в test_config_guard.py
+os.environ["JWT_SECRET"] = ""  # = дефолт
