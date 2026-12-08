@@ -638,9 +638,10 @@ class KaspiWriteOp(Base):
     Rollback создания: API не удаляет карточки → статус rolled_back +
     инструкция ручной деактивации в кабинете (см. kaspi_write.ROLLBACK_…).
 
-    Ретеншн: 180 дней, чистка purge_old_ops() (вызывается тиком Коммита 15
-    и scripts/purge). В error — только санитизированные сообщения: БЕЗ
-    токена и БЕЗ тел ответов Kaspi.
+    Ретеншн: 180 дней, чистка purge_old_ops() (beat-задача Коммита 15.1
+    tasks.purge_kaspi_ops, 03:10 MSK; удаляются только терминальные
+    статусы — pending/failed переживают чистку). В error — только
+    санитизированные сообщения: БЕЗ токена и БЕЗ тел ответов Kaspi.
     """
 
     __tablename__ = "kaspi_write_ops"

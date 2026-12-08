@@ -164,12 +164,23 @@ def purge_by_email(email: str) -> int:
         return int(deleted)
 
 
-def purge_stale(months: int = 12) -> int:
+def purge_stale(months: int | None = None) -> int:
     """Плановая чистка по retention: подписки старше `months` месяцев.
 
     Политика /privacy: хранение ≤ 12 месяцев с момента подписки —
     уведомление о запуске паков либо уже отправлено, либо адрес неактуален.
+
+    Коммит 15.1 (F1): months=None → WAITLIST_RETENTION_MONTHS из настроек
+    (12 по умолчанию) — задача beat tasks.purge_waitlist и CLI-скрипт
+    работают с одной политикой, не дублируя магическое число. months < 1
+    трактуется как «политика выключена» — защита от опечатки в .env,
+    которая одним значением стёрла бы весь лист ожидания.
     """
+    if months is None:
+        months = settings.WAITLIST_RETENTION_MONTHS
+    if months < 1:
+        logger.warning("waitlist: purge_stale пропущен — WAITLIST_RETENTION_MONTHS=%r", months)
+        return 0
     cutoff = utcnow() - timedelta(days=30 * months)
     with SessionLocal() as db:
         deleted = (
@@ -178,4 +189,6 @@ def purge_stale(months: int = 12) -> int:
             .delete(synchronize_session=False)
         )
         db.commit()
-        return int(deleted)
+    if deleted:
+        logger.info("waitlist: purge_stale удалил %d подписок (retention %d мес.)", deleted, months)
+    return int(deleted)

@@ -160,6 +160,12 @@ class Settings(BaseSettings):
     # Лист ожидания паков (Дельта 11.3): подписки в сутки с одного IP —
     # считается каждая попытка (анти-инъекция чужих адресов)
     PUBLIC_WAITLIST_PER_DAY: int = 5
+    # Коммит 15.1 (F1): retention подписок листа ожидания в месяцах —
+    # политика docs/engineering.md §19 и /privacy п. 4 (≤ 12 мес.). Раньше
+    # чистка была только ручной (scripts/purge_waitlist.py); теперь по
+    # расписанию celery beat 03:20 MSK (tasks.purge_waitlist), а скрипт
+    # и сервис default-ят на это значение (services.waitlist.purge_stale).
+    WAITLIST_RETENTION_MONTHS: int = 12
     # Тизер пакетов для гейта (JSON-строка — как CORS_ORIGINS, чтобы .env
     # не требовал кавычек и экранирования)
     PUBLIC_PACKS_TEASER: str = (

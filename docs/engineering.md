@@ -1442,12 +1442,22 @@ sha256("email:"+email+SECRET_KEY)[:16] (`funnel.hash_email` — тот же
   неактуален.
 - **Purge по запросу** (политика /privacy, п. 6 — права субъекта):
   `docker compose exec backend python scripts/purge_waitlist.py
-  --email <адрес>` (+ `--dry-run`); плановая чистка — `--retention-months
-  12`. Скрипт печатает удаляемые строки (email, consent_at, utm) — след
-  операции остаётся в логах контейнера.
+  --email <адрес>` (+ `--dry-run`); плановая чистка — тот же скрипт без
+  аргументов (политика `WAITLIST_RETENTION_MONTHS`, 12) или beat-задача
+  `tasks.purge_waitlist` 03:20 MSK (Коммит 15.1, §22). Скрипт печатает
+  удаляемые строки (email, consent_at, utm) — след операции остаётся в
+  логах контейнера.
 - Воронка (product_events) ПДн не содержит: ip_hash и email_hash —
   псевдонимы под солью SECRET_KEY, retention журнала — как у журнальных
   данных (≤ 12 месяцев, п. 4 политики).
+
+**Таблица retention (обновление Коммита 15.1):**
+
+| Данные | Срок | Что удаляется | Кто запускает |
+|---|---|---|---|
+| waitlist_signups | 12 мес. (`WAITLIST_RETENTION_MONTHS`) | подписки старше cutoff (все) | beat `tasks.purge_waitlist` 03:20 MSK + CLI-скрипт |
+| kaspi_write_ops | 180 дн. (`OP_RETENTION_DAYS`) | ТОЛЬКО терминальные статусы ok/skipped/blocked/rolled_back; pending/failed — никогда | beat `tasks.purge_kaspi_ops` 03:10 MSK |
+| product_events | ≤ 12 мес. (журнальные) | — (политика п. 4; ПДн нет — хеши) | — |
 
 ### Тесты и приёмка
 
@@ -1521,7 +1531,10 @@ merge(товары, снапшот); снапшота нет или он ста�
   может отозвать в любой момент DELETE /api/kaspi-api/credentials).
 - **kaspi_write_ops**: журнал операций (sku, barcode, статусы, sanitized
   error — БЕЗ токенов и тел ответов Kaspi). Retention 180 дней
-  (`kaspi_write.purge_old_ops`, вызывается тиком Коммита 15) — баланс
+  (`kaspi_write.purge_old_ops`, отдельная beat-задача Коммита 15.1
+  `tasks.purge_kaspi_ops` 03:10 MSK; удаляются ТОЛЬКО терминальные
+  статусы ok/skipped/blocked/rolled_back — pending/failed переживают
+  чистку: retry-цепочка и аудит незавершённых операций) — баланс
   между разбором инцидентов и вечным хранением.
 - **kaspi_feed_tokens**: sha256-хеши публичных ссылок (не секреты),
   consent_at фиксирует согласие на авто-загрузку; отозванные остаются.
@@ -1566,9 +1579,10 @@ auto_commit + auto_commit_consent_at, tg_chat_id + tg_consent_at):
 media/kaspi/sync/ + подписанная ссылка TTL 7 дней
 (GET /api/sync/artifact/{token}) + TG «прайс-лист готов, загрузите в
 кабинет» (обновление ~15 минут). Автозагрузки НЕТ — только авто-feed
-Коммита 13 с явным consent. Заодно тик чистит ledger Коммита 13
-(retention 180 дней) и запускает feed-страж: включённый feed +
-устаревший снапшот → ежедневный алерт (иначе feed молча отдаёт 409).
+Коммита 13 с явным consent. Заодно тик запускает feed-страж:
+включённый feed + устаревший снапшот → ежедневный алерт (иначе feed
+молча отдаёт 409). Чистка ledger'а Коммита 13 с Коммита 15.1 живёт
+в отдельной beat-задаче (§22), а не в тике.
 
 ### Auto-commit — честная рамка
 
@@ -1615,3 +1629,57 @@ sync_tick.apply().get()"`).
 - e2e `tests/e2e/test_sync_flow.py`: настройки API (consent'ы, 400 на
   мусор), полный тик (done → артефакт по ссылке → дедуп), stale skip,
   410 мёртвой ссылки, админ-список (маска chat_id, 403 обычному).
+
+## 22. Ретеншн по расписанию (Коммит 15.1, находка F1 ревью 08.12)
+
+### Проблема
+
+`kaspi_write.purge_old_ops` (180 дней) и чистка листа ожидания
+(`services/waitlist.purge_stale`, 12 мес.) существовали, но запускались
+ТОЛЬКО вручную (CLI-скрипт / вызов из sync-тика): `beat_schedule`
+содержал единственную запись `sync-daily-tick`. Политика хранения из
+/privacy п. 4 «≤ 12 месяцев» держалась на том, что кто-то вспомнит про
+скрипт — классический 152-ФЗ риск: заявленный срок хранения не
+гарантирован исполнением.
+
+### Решение
+
+- **Конфиг**: `WAITLIST_RETENTION_MONTHS: int = 12` (единая политика —
+  её читают и сервис, и CLI, и задача beat; `months < 1` трактуется как
+  «выключено» — защита от опечатки в .env, одним значением стирающей
+  весь лист). `OP_RETENTION_DAYS = 180` остаётся константой контура
+  kaspi_write (не настраивается: срок привязан к политике аудита).
+- **Сервисы**: `waitlist.purge_stale(months=None)` — None → политика из
+  настроек; скрипт `scripts/purge_waitlist.py` делегирует в сервис (CLI
+  сохранён: `--email`, `--retention-months N`, `--dry-run`; без
+  аргументов — плановая чистка по политике). `kaspi_write.purge_old_ops`
+  удаляет ТОЛЬКО терминальные статусы (`TERMINAL_OP_STATUSES` =
+  ok/skipped/blocked/rolled_back): pending/failed переживают чистку
+  НИКОГДА не удаляются — иначе теряем retry-цепочку и аудит незавершённых
+  операций (модерация Kaspi до 3 раб. дней — операция живёт дольше 180
+  дней и обязана остаться доступной для разбора).
+- **Задачи**: `tasks/purge_tasks.py` — `tasks.purge_kaspi_ops` и
+  `tasks.purge_waitlist` (очередь default, `autoretry_for=(Exception,)`,
+  backoff, `max_retries=3`, `acks_late`); регистрация в `tasks/__init__`.
+- **Расписание** (Europe/Moscow, разнесено с тиком 06:00 и между собой —
+  одна задача один слот, сбой одной чистки не сдвигает остальные):
+  `purge-kaspi-ops` ежедневно 03:10, `purge-waitlist` 03:20. Обе
+  идемпотентны: повторный прогон удаляет 0.
+- **sync_tick** больше не чистит ledger (переехало в отдельную задачу):
+  ретеншн-политики не смешиваются с бизнес-тиком.
+- Compose не меняется: сервис `celery_beat` уже есть в dev и prod.
+
+### Тесты
+
+- юнит `tests/test_purge_tasks.py`: обе записи beat (03:10/03:20,
+  разнос с тиком), маршрутизация в default, retry-семантика задач
+  (acks_late/autoretry/max_retries), purge удаляет только старше cutoff
+  и только терминальные, pending/failed выживают, повторный прогон = 0,
+  purge_stale default-ит на настройку + guard от months<1, задачи
+  делегируют в сервисы, CLI работает через сервис.
+
+### Реестр находок
+
+| # | Находка | Серьёзность | Статус |
+|---|---|---|---|
+| F1 (ревью 08.12) | retention-чистки (kaspi_write_ops 180 дн., waitlist 12 мес.) существуют, но вызываются только вручную; beat_schedule = один sync-тике — заявленные /privacy сроки хранения не исполняются автоматически | средний | ЗАКРЫТО (Коммит 15.1): beat `purge-kaspi-ops` 03:10 + `purge-waitlist` 03:20 MSK, единый конфиг WAITLIST_RETENTION_MONTHS, только терминальные статусы, идемпотентность |

@@ -71,6 +71,10 @@ RETRY_BACKOFF_MIN = 5             # первая пауза retry, минуты 
 PRICE_DEVIATION_PCT = 0.30        # >30% — подтверждаемый guard
 OP_RETENTION_DAYS = 180           # аудит ledger: 180 дней, потом purge
 
+# Коммит 15.1 (F1): purge удаляет ТОЛЬКО терминальные операции —
+# pending/failed переживают чистку (retry-цепочка + аудит незавершённых)
+TERMINAL_OP_STATUSES = ("ok", "skipped", "blocked", "rolled_back")
+
 GUARD_BLOCKING = "blocking"
 GUARD_NON_CONFIRMABLE = "non_confirmable"
 GUARD_CONFIRMABLE = "confirmable"
@@ -1056,16 +1060,31 @@ def list_ops(user_id: int, skip: int = 0, limit: int = 50) -> dict:
 
 
 def purge_old_ops() -> int:
-    """Ретеншн аудита: операции старше 180 дней удаляются (152-ФЗ баланс:
-    аудит нужен для разбора инцидентов, вечное хранение — не нужно)."""
+    """Ретеншн аудита: ТЕРМИНАЛЬНЫЕ операции старше 180 дней удаляются.
+
+    152-ФЗ баланс: аудит нужен для разбора инцидентов, вечное хранение —
+    не нужно. Коммит 15.1 (F1): незавершённые операции (pending/failed)
+    не удаляются НИКОГДА — иначе теряем retry-цепочку и доказательство
+    «что было с незавершённой отправкой» (модерация Kaspi до 3 раб. дней:
+    операция легко живёт дольше 180 дней и после purge обязана быть
+    доступной для retry и разбора). Терминальные статусы — ok/skipped/
+    blocked/rolled_back: по ним все решения уже зафиксированы.
+    """
     cutoff = utcnow() - timedelta(days=OP_RETENTION_DAYS)
     with SessionLocal() as session:
         removed = (
             session.query(KaspiWriteOp)
-            .filter(KaspiWriteOp.created_at < cutoff)
+            .filter(
+                KaspiWriteOp.created_at < cutoff,
+                KaspiWriteOp.status.in_(TERMINAL_OP_STATUSES),
+            )
             .delete(synchronize_session=False)
         )
         session.commit()
     if removed:
-        logger.info("kaspi_write: purge_old_ops удалил %d операций (ретеншн %d дн.)", removed, OP_RETENTION_DAYS)
+        logger.info(
+            "kaspi_write: purge_old_ops удалил %d терминальных операций (ретеншн %d дн.)",
+            removed,
+            OP_RETENTION_DAYS,
+        )
     return removed

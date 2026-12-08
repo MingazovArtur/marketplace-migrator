@@ -57,6 +57,16 @@ celery_app.conf.update(
             "queue": "default",
             "routing_key": "default",
         },
+        # Коммит 15.1: ретеншн-чистки — очередь default (лёгкие DELETE
+        # по индексу, отдельный воркер не нужен)
+        "tasks.purge_kaspi_ops": {
+            "queue": "default",
+            "routing_key": "default",
+        },
+        "tasks.purge_waitlist": {
+            "queue": "default",
+            "routing_key": "default",
+        },
     },
     # Коммит 15: celery-beat расписание. Тик синхронизации — ежедневно
     # в 06:00 Europe/Moscow (ночью дешевле ловить устаревшие снапшоты до
@@ -67,6 +77,18 @@ celery_app.conf.update(
         "sync-daily-tick": {
             "task": "tasks.sync_tick",
             "schedule": crontab(hour=6, minute=0),
+        },
+        # Коммит 15.1 (F1): ретеншн по расписанию — до рабочей смены и
+        # разнесён между собой и с sync-тиком 06:00 (одна задача — один
+        # слот: сбой/тормоз одной чистки не сдвигает остальные). Обе
+        # идемпотентны: повторный прогон удаляет 0.
+        "purge-kaspi-ops": {
+            "task": "tasks.purge_kaspi_ops",
+            "schedule": crontab(hour=3, minute=10),
+        },
+        "purge-waitlist": {
+            "task": "tasks.purge_waitlist",
+            "schedule": crontab(hour=3, minute=20),
         },
     },
 )

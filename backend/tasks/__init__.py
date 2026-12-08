@@ -14,6 +14,9 @@ E-5 (неделя 4): монолит tasks.py (1300+ строк) разбит н
   - media_tasks   — скачивание фото товаров
   - catalog_tasks — фоновая загрузка спеков площадок
   - export_tasks  — тяжёлый XLSX-экспорт (очередь xlsx_export)
+  - sync_tasks    — ежедневный тик синхронизации Kaspi + TG (Коммит 15)
+  - purge_tasks   — ретеншн по расписанию: kaspi_write_ops и waitlist
+                    (Коммит 15.1, F1)
 """
 
 from tasks.catalog_tasks import refresh_specs_task
@@ -22,6 +25,7 @@ from tasks.kaspi_api_tasks import kaspi_api_import_task, kaspi_api_recheck_task
 from tasks.media_tasks import download_photos_task
 from tasks.migrate_tasks import migrate_batch_task, migrate_product_task
 from tasks.progress import get_progress
+from tasks.purge_tasks import purge_kaspi_ops, purge_waitlist
 from tasks.recovery import recover_stuck_processing
 from tasks.sync_tasks import sync_tick
 
@@ -36,4 +40,6 @@ __all__ = [
     "kaspi_api_import_task",
     "kaspi_api_recheck_task",
     "sync_tick",
+    "purge_kaspi_ops",
+    "purge_waitlist",
 ]

@@ -46,15 +46,25 @@ def _find_stale(months: int) -> list[WaitlistSignup]:
         )
 
 
+def _effective_months(cli_value: int | None) -> int:
+    """Коммит 15.1: без --retention-months берём политику из настроек
+    (WAITLIST_RETENTION_MONTHS, дефолт 12) — CLI и задача beat работают
+    с одним числом, а не с двумя копиями магической константы."""
+    from core.config import settings
+
+    return cli_value if cli_value is not None else settings.WAITLIST_RETENTION_MONTHS
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Purge waitlist_signups (152-ФЗ)")
-    group = parser.add_mutually_exclusive_group(required=True)
+    group = parser.add_mutually_exclusive_group()
     group.add_argument("--email", help="удалить подписку по точному адресу (запрос пользователя)")
     group.add_argument(
         "--retention-months",
         type=int,
         metavar="N",
-        help="удалить подписки старше N месяцев (политика: 12)",
+        help="удалить подписки старше N месяцев (по умолчанию — "
+        "WAITLIST_RETENTION_MONTHS из настроек, 12)",
     )
     parser.add_argument("--dry-run", action="store_true", help="только показать, не удалять")
     args = parser.parse_args()
@@ -62,12 +72,16 @@ def main() -> int:
     if args.retention_months is not None and args.retention_months < 1:
         parser.error("--retention-months: минимум 1")
 
+    # Режим по умолчанию (без аргументов) — плановая чистка по политике:
+    # тот же вызов, что у задачи beat tasks.purge_waitlist (03:20 MSK).
+    months = _effective_months(args.retention_months)
+
     if args.email:
         rows = _find_by_email(args.email)
         what = f"по запросу ({args.email!r})"
     else:
-        rows = _find_stale(args.retention_months)
-        what = f"старше {args.retention_months} мес."
+        rows = _find_stale(months)
+        what = f"старше {months} мес. (политика: {months})"
 
     if not rows:
         print(f"Ничего не найдено {what}")
@@ -82,7 +96,7 @@ def main() -> int:
 
     from services.waitlist import purge_by_email, purge_stale
 
-    deleted = purge_by_email(args.email) if args.email else purge_stale(args.retention_months)
+    deleted = purge_by_email(args.email) if args.email else purge_stale(months)
 
     print(f"Удалено строк: {deleted}")
     # В журнал операций (FileOperationLog) не пишем: там действия
