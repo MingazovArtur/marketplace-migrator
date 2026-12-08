@@ -269,3 +269,58 @@ def admin_funnel(
     from services.funnel import funnel_summary
 
     return {"success": True, **funnel_summary(days)}
+
+
+@router.get("/sync")
+def admin_sync(
+    limit: int = Query(100, ge=1, le=500),
+    current_user: User = Depends(get_current_admin_user),
+):
+    """Синхронизация (Коммит 15): настройки пользователей + последние запуски.
+
+    Без ПДн и секретов: chat_id замаскирован (последние 4), auto_commit —
+    булево + дата consent'а (сам consent — настройка, не содержание).
+    """
+    from database.models import SyncRun, UserSyncSettings
+
+    with SessionLocal() as db:
+        settings = (
+            db.query(UserSyncSettings)
+            .filter(UserSyncSettings.enabled.is_(True))
+            .order_by(UserSyncSettings.id.desc())
+            .limit(limit)
+            .all()
+        )
+        runs = (
+            db.query(SyncRun)
+            .order_by(SyncRun.id.desc())
+            .limit(limit)
+            .all()
+        )
+        return {
+            "success": True,
+            "settings": [
+                {
+                    "user_id": s.user_id,
+                    "platform": s.platform,
+                    "preset": s.preset,
+                    "auto_commit": bool(s.auto_commit),
+                    "tg": bool(s.tg_chat_id and s.tg_consent_at),
+                    "tg_chat_masked": f"••••{(s.tg_chat_id or '')[-4:]}",
+                    "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+                }
+                for s in settings
+            ],
+            "runs": [
+                {
+                    "user_id": r.user_id,
+                    "platform": r.platform,
+                    "run_date": r.run_date,
+                    "status": r.status,
+                    "changed_count": r.changed_count,
+                    "tg_sent": bool(r.tg_sent),
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in runs
+            ],
+        }

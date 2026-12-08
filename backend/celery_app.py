@@ -1,6 +1,7 @@
 import os
 
 from celery import Celery
+from celery.schedules import crontab
 from kombu import Queue
 
 # Берем URL из переменных окружения (задается в docker-compose)
@@ -51,6 +52,21 @@ celery_app.conf.update(
         "tasks.kaspi_api_recheck_task": {
             "queue": "kaspi_api",
             "routing_key": "kaspi_api",
+        },
+        "tasks.sync_tick": {
+            "queue": "default",
+            "routing_key": "default",
+        },
+    },
+    # Коммит 15: celery-beat расписание. Тик синхронизации — ежедневно
+    # в 06:00 Europe/Moscow (ночью дешевле ловить устаревшие снапшоты до
+    # начала рабочего дня продавца). Тик идемпотентен на (user, platform,
+    # date) — повторный запуск безвреден. Нужен beat-воркер: сервис
+    # celery_beat в docker-compose.
+    beat_schedule={
+        "sync-daily-tick": {
+            "task": "tasks.sync_tick",
+            "schedule": crontab(hour=6, minute=0),
         },
     },
 )

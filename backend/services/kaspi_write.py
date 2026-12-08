@@ -854,6 +854,23 @@ def apply_import_result(user_id: int, state: dict) -> None:
         _save_job(job)
     logger.info("kaspi_write: результат модерации применён user=%s job=%s", user_id, base_job)
 
+    # Коммит 15: смена статуса модерации — уведомление продавцу (TG opt-in)
+    try:
+        from services import sync_scheduler
+
+        with SessionLocal() as session:
+            ops = (
+                session.query(KaspiWriteOp)
+                .filter(KaspiWriteOp.user_id == user_id, KaspiWriteOp.job_id == base_job)
+                .all()
+            )
+        ok_count = sum(1 for o in ops if o.status == "ok")
+        failed_count = sum(1 for o in ops if o.status == "failed")
+        if ok_count or failed_count:
+            sync_scheduler.notify_moderation_result(user_id, base_job, ok_count, failed_count)
+    except Exception:  # noqa: BLE001 — уведомление не роняет фиксацию ledger
+        logger.warning("kaspi_write: уведомление о модерации не отправлено", exc_info=True)
+
 
 # ==================== Retry / Rollback / Ledger ====================
 

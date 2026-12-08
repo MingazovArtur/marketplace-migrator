@@ -1543,3 +1543,75 @@ merge(товары, снапшот); снапшота нет или он ста�
 - регресс: 11 (файловая полоса) / конструктор / Uzum / waitlist —
   полный прогон зелёный, новых миграций у полосы нет (diff в preview —
   обратная совместимость ответов).
+
+## 21. Планировщик синхронизации + Telegram (Коммит 15)
+
+### Модель (всё opt-in)
+
+`user_sync_settings` (user_id, platform, preset daily/weekly, enabled,
+auto_commit + auto_commit_consent_at, tg_chat_id + tg_consent_at):
+по умолчанию выключено всё. UI — блок «Синхронизация Kaspi» в профиле
+(ProfileMenu → SyncSettingsBlock): расписание, свой chat_id
+(@userinfobot), отдельный чекбокс согласия на auto-commit с честной
+пометкой «пока недоступно».
+
+### Тик (celery beat, 06:00 МСК)
+
+`tasks.sync_tick` → `services/sync_scheduler.run_sync_tick()`:
+идемпотентность (user, platform, date) — UNIQUE в `sync_runs`, повторный
+запуск в тот же день тихо пропускается; weekly-пресет работает по
+понедельникам. Kaspi: регенерация ПОЛНОГО прайс-листа (merge товаров со
+снапшотом каталога; снапшот >24 ч → skip + уведомление «обновите
+снапшот», частичный файл не генерируем — §5.2) → артефакт XML в
+media/kaspi/sync/ + подписанная ссылка TTL 7 дней
+(GET /api/sync/artifact/{token}) + TG «прайс-лист готов, загрузите в
+кабинет» (обновление ~15 минут). Автозагрузки НЕТ — только авто-feed
+Коммита 13 с явным consent. Заодно тик чистит ledger Коммита 13
+(retention 180 дней) и запускает feed-страж: включённый feed +
+устаревший снапшот → ежедневный алерт (иначе feed молча отдаёт 409).
+
+### Auto-commit — честная рамка
+
+Доступен только площадкам с write-контуром (`AUTO_COMMIT_PLATFORMS`);
+создание карточек Kaspi — никогда автоматически (модерация до 3 раб.
+дней, гайд §6). До Коммитов 14/9 контуров нет: настройка хранится
+(consent с датой), тик пишет честный статус и событие
+sync_auto_commit (available=false) — обещаний больше, чем дел, нет.
+
+### Telegram-бот
+
+`TG_BOT_TOKEN` из env (@BotFather); пусто — уведомления только в журнал
+(`services/notifications.py` — единая точка, каркас с Коммита 13).
+Виды уведомлений: джоба done/failed, смена статуса модерации Kaspi
+(apply_import_result), прайс-лист готов, квота исчерпана, feed устарел.
+Правила: без токенов и ПДн (telegram.scrub вычищает известные формы
+секретов — двойная защита), rate-limit 20/час/чат (Redis), фиксированный
+origin api.telegram.org, таймаут 10 с, fire-and-forget (сбой отправки
+не роняет операцию). Токен бота живёт только в URL Bot API — в телах
+сообщений и логах его нет.
+
+### Админ и наблюдаемость
+
+GET /api/admin/sync — включённые настройки (chat_id замаскирован) и
+последние запуски тика. События воронки: sync_tick, sync_pricelist_ready,
+sync_tg_sent, sync_auto_commit. Docker: сервис celery_beat в dev и prod
+compose (без него beat_schedule не выполняется; тик можно дёрнуть руками:
+`docker compose exec backend python -c "from tasks import sync_tick;
+sync_tick.apply().get()"`).
+
+### Реестр 152-ФЗ (дополнение)
+
+- `user_sync_settings`: настройки сервиса + tg_chat_id (числовой ID чата,
+  не ПДн профиля) с датами согласий; удаление — каскадом с аккаунтом.
+- `sync_runs`: журнал запусков (статусы/счётчики) — операционные данные,
+  retention не ограничиваем отдельно (малый объём: ≤1 строка/день/юзер).
+
+### Тесты
+
+- юнит `tests/test_sync_scheduler.py`: дедуп тика, stale skip + алерт,
+  полный каталог merge + подписанная ссылка, auto_commit off по
+  умолчанию/честный статус, weekly-расписание, TG scrub/rate-limit/
+  токен-не-в-логах/opt-in чат;
+- e2e `tests/e2e/test_sync_flow.py`: настройки API (consent'ы, 400 на
+  мусор), полный тик (done → артефакт по ссылке → дедуп), stale skip,
+  410 мёртвой ссылки, админ-список (маска chat_id, 403 обычному).

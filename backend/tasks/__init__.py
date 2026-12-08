@@ -23,6 +23,7 @@ from tasks.media_tasks import download_photos_task
 from tasks.migrate_tasks import migrate_batch_task, migrate_product_task
 from tasks.progress import get_progress
 from tasks.recovery import recover_stuck_processing
+from tasks.sync_tasks import sync_tick
 
 __all__ = [
     "recover_stuck_processing",
@@ -34,4 +35,5 @@ __all__ = [
     "generate_xlsx_export_task",
     "kaspi_api_import_task",
     "kaspi_api_recheck_task",
+    "sync_tick",
 ]

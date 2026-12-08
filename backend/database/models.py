@@ -738,3 +738,71 @@ class KaspiPricelistState(Base):
     # [{sku, price, product_id}] — только нужное для диффа
     rows = Column(JSON, nullable=False, default=list)
     created_at = Column(DateTime, default=utcnow)
+
+
+class UserSyncSettings(Base):
+    """Настройки синхронизации пользователя (Коммит 15, opt-in).
+
+    Всё выключено по умолчанию: расписание — явный opt-in (preset
+    daily/weekly), Telegram — свой chat_id + opt-in (сообщения о джобах,
+    модерации, прайс-листах, квоте, feed), auto-commit — отдельный ЯВНЫЙ
+    consent (auto_commit_consent_at). Честная рамка: auto-commit доступен
+    только для площадок с write-контуром; создание карточек Kaspi —
+    никогда автоматически (модерация до 3 раб. дней); до Коммитов 14/9
+    auto-commit фактически недоступен — настройка хранится, поведение
+    честное (тик фиксирует auto_commit_unavailable).
+
+    tg_chat_id получается у @userinfobot / пересылкой сообщения боту —
+    это ID чата, не ПДн профиля.
+    """
+
+    __tablename__ = "user_sync_settings"
+    __table_args__ = (
+        UniqueConstraint("user_id", "platform", name="uq_user_sync_settings"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # пока единственная площадка тика: kaspi (цены/остатки — прайс-лист)
+    platform = Column(String(20), nullable=False)
+    preset = Column(String(10), nullable=False, default="daily")  # daily | weekly
+    enabled = Column(Boolean, nullable=False, default=False)
+    # auto-commit: off по умолчанию; включается ТОЛЬКО с явным consent
+    auto_commit = Column(Boolean, nullable=False, default=False)
+    auto_commit_consent_at = Column(DateTime, nullable=True)
+    # Telegram (opt-in): chat_id + момент согласия
+    tg_chat_id = Column(String(32), nullable=True)
+    tg_consent_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class SyncRun(Base):
+    """Журнал запусков тика синхронизации (Коммит 15).
+
+    Идемпотентность: одна строка на (user, platform, date) — повторный
+    тик в тот же день не дублирует работу (UNIQUE). Заодно — «админ-лист
+    последних запусков» (GET /api/admin/sync) и история для продавца.
+    """
+
+    __tablename__ = "sync_runs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "platform", "run_date", name="uq_sync_run_day"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    platform = Column(String(20), nullable=False)
+    # 'YYYY-MM-DD' (UTC) — календарный день идемпотентности
+    run_date = Column(String(10), nullable=False)
+    # done | skipped_stale_snapshot | no_changes | auto_commit_unavailable
+    status = Column(String(32), nullable=False)
+    changed_count = Column(Integer, nullable=False, default=0)
+    # путь артефакта прайс-листа (media/kaspi/sync/...) для подписанной ссылки
+    artifact = Column(String(256), nullable=True)
+    tg_sent = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=utcnow, index=True)

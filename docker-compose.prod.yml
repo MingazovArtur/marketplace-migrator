@@ -251,6 +251,29 @@ services:
     cpus: 0.5
     networks: [internal]
 
+  # Коммит 15: celery-beat — тик синхронизации (06:00 МСК, beat_schedule).
+  celery_beat:
+    image: marketplace_backend_prod:latest
+    pull_policy: never
+    restart: unless-stopped
+    command: celery -A celery_app beat --loglevel=info
+    env_file:
+      - .env
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-${REDIS_URL}}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-${REDIS_URL}}
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 256m
+    memswap_limit: 384m
+    cpus: 0.3
+    networks: [internal]
+
   nginx:
     build:
       context: ./frontend

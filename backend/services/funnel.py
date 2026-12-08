@@ -75,6 +75,13 @@ SERVER_EVENTS = frozenset(
         "kaspi_write_guard_blocked",
         "kaspi_write_rollback",
         "kaspi_feed_enabled",
+        # Планировщик синхронизации (Коммит 15): тик, готовый прайс-лист,
+        # отправка TG, попытка auto-commit (available=false — честная метрика
+        # «сколько ждут write-канал»)
+        "sync_tick",
+        "sync_pricelist_ready",
+        "sync_tg_sent",
+        "sync_auto_commit",
     }
 )
 

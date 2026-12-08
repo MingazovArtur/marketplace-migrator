@@ -214,6 +214,13 @@ class Settings(BaseSettings):
     # Максимальный размер ответа API (гайд §8: лимит не указан — cap из ТЗ)
     KASPI_API_MAX_RESPONSE_BYTES: int = 2 * 1024 * 1024
 
+    # --- Telegram-бот уведомлений (Коммит 15) ---
+    # Токен бота из @BotFather. Пусто — уведомления только в журнал
+    # (services/notifications.py честно деградирует, бизнес-операции не страдают).
+    TG_BOT_TOKEN: str = ""
+    # Rate-limit сообщений на чат в час (защита от спама ботами)
+    TG_PER_CHAT_PER_HOUR: int = 20
+
     # --- Безопасность парсинга (Коммит 8, F2: zip-bomb guard) ---
     # Потолок СУММАРНОГО несжатого объёма записей zip-архива XLSX/XLSM.
     # Дефолт 512 МБ — прежняя модульная константа parsers/tables.py, вынесена

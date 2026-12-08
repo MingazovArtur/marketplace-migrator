@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Icon from '../icons';
 import { api } from '../../api';
+import SyncSettingsBlock from './SyncSettingsBlock';
 
 const STATUS_CLS = {
   success: 'badge-success',
@@ -134,6 +135,9 @@ const ProfileMenu = ({ user, onLogout, onOpenHistory }) => {
               </label>
             </div>
           )}
+
+          {/* Коммит 15: синхронизация Kaspi + Telegram (opt-in) */}
+          <SyncSettingsBlock onNotify={() => {}} />
 
           {/* Действия */}
           <div className="profile-dd-actions">

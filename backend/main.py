@@ -50,6 +50,7 @@ from routers import (
     profiles,
     public,  # /api/public/* — анонимный превью-контур (Коммит 2)
     stats,
+    sync,  # /api/sync/* — планировщик синхронизации + TG (Коммит 15)
     templates,
     tnved,
     variants,
@@ -332,6 +333,7 @@ app.include_router(constructor.router)  # конструктор карточк�
 app.include_router(kaspi.router)  # Kaspi файловая полоса: прайс-лист и привязка (Коммит 11)
 app.include_router(kaspi_api.router)  # Kaspi Shop API: BYO-токен, справочники, импорт (Коммит 12)
 app.include_router(kaspi_write.router)  # Kaspi write-контур: dry-run/commit/rollback + feed (Коммит 13)
+app.include_router(sync.router)  # планировщик синхронизации + TG-уведомления (Коммит 15)
 
 # ============================================================
 # Статика: раздача скачанных фото
