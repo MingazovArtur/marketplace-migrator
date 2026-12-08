@@ -23,7 +23,9 @@ celery_app.conf.update(
     task_track_started=True,
     worker_prefetch_multiplier=1,
     # Выделенные очереди: default (миграции, фото), specs (долгая загрузка
-    # спеков площадок — 30+ минут на Ozon) и xlsx_export (тяжёлый openpyxl).
+    # спеков площадок — 30+ минут на Ozon), xlsx_export (тяжёлый openpyxl)
+    # и kaspi_api (сетевые вызовы к Kaspi Shop API: импорт + поллинг
+    # модерации — изолируем от миграций, Коммит 12).
     # Спеки идут в отдельный воркер, чтобы миграции не стояли за ними в
     # общей очереди pool=solo (иначе миграция «зависает на 0%» на полчаса).
     task_default_queue="default",
@@ -31,6 +33,7 @@ celery_app.conf.update(
         Queue("default", routing_key="default"),
         Queue("specs", routing_key="specs"),
         Queue("xlsx_export", routing_key="xlsx_export"),
+        Queue("kaspi_api", routing_key="kaspi_api"),
     ),
     task_routes={
         "tasks.refresh_specs_task": {
@@ -40,6 +43,14 @@ celery_app.conf.update(
         "tasks.generate_xlsx_export_task": {
             "queue": "xlsx_export",
             "routing_key": "xlsx_export",
+        },
+        "tasks.kaspi_api_import_task": {
+            "queue": "kaspi_api",
+            "routing_key": "kaspi_api",
+        },
+        "tasks.kaspi_api_recheck_task": {
+            "queue": "kaspi_api",
+            "routing_key": "kaspi_api",
         },
     },
 )

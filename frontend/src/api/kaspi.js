@@ -134,3 +134,96 @@ export async function downloadSearchkeys() {
   const blob = await res.blob();
   return { ok: true, blob, name: 'kaspi_searchkeys.xlsx' };
 }
+
+/* ==================== Kaspi Shop API: BYO-токен (Коммит 12) ====================
+ *
+ * Контур по умолчанию ВЫКЛЮЧЕН на сервере (KASPI_API_ENABLED=false):
+ * все эндпоинты отвечают 404 KASPI_API_DISABLED. UI это штатно понимает:
+ * getCredentials() возвращает {disabled: true} — карточка токена скрывается.
+ *
+ * Токен хранится на сервере зашифрованным (MultiFernet), наружу отдаётся
+ * только маска «••••1234». Справочники кэшируются 24 ч.
+ */
+
+export const KASPI_API_ERROR_CODES = [
+  'KASPI_API_DISABLED',
+  'KASPI_TOKEN_INVALID',
+  'KASPI_TOKEN_MISSING',
+  'KASPI_API_RATE_LIMITED',
+  'KASPI_API_BUDGET',
+  'KASPI_API_UNAVAILABLE',
+  'KASPI_API_CB',
+  'KASPI_VAULT_UNCONFIGURED',
+];
+
+function apiRequest(url, options = {}, fallback = 'Kaspi API: что-то пошло не так') {
+  return request(url, options, fallback);
+}
+
+/* Токен: сохранение (сервер проверит его живым вызовом), маска, revoke */
+export function saveApiToken(token) {
+  return apiRequest(
+    `${API_URL}/kaspi-api/credentials`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    },
+    'Не удалось сохранить токен',
+  );
+}
+
+export async function getApiTokenInfo() {
+  const res = await apiRequest(`${API_URL}/kaspi-api/credentials`, {}, 'Не удалось получить токен');
+  if (!res.ok && res.status === 404) {
+    const code = res.data?.error?.code;
+    if (code === 'KASPI_API_DISABLED') return { ok: true, disabled: true, data: { has_token: false } };
+  }
+  return res;
+}
+
+export function revokeApiToken() {
+  return apiRequest(`${API_URL}/kaspi-api/credentials`, { method: 'DELETE' }, 'Не удалось удалить токен');
+}
+
+/* Справочники (для форм и guard'ов) */
+export function getApiCategories() {
+  return apiRequest(`${API_URL}/kaspi-api/specs/categories`, {}, 'Не удалось получить категории');
+}
+
+export function getApiAttributes(category) {
+  return apiRequest(
+    `${API_URL}/kaspi-api/specs/attributes?category=${encodeURIComponent(category)}`,
+    {},
+    'Не удалось получить характеристики',
+  );
+}
+
+export function getApiAttributeValues(category, attribute) {
+  return apiRequest(
+    `${API_URL}/kaspi-api/specs/attribute-values?category=${encodeURIComponent(category)}&attribute=${encodeURIComponent(attribute)}`,
+    {},
+    'Не удалось получить значения',
+  );
+}
+
+/* Импорт-джобы */
+export function createApiImportJob(items) {
+  return apiRequest(
+    `${API_URL}/kaspi-api/import-jobs`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    },
+    'Не удалось поставить импорт в очередь',
+  );
+}
+
+export function getApiImportJob(jobId) {
+  return apiRequest(
+    `${API_URL}/kaspi-api/import-jobs/${encodeURIComponent(jobId)}`,
+    {},
+    'Задача не найдена',
+  );
+}

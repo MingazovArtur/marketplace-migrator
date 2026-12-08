@@ -190,6 +190,30 @@ class Settings(BaseSettings):
     KASPI_MATCH_AUTO_THRESHOLD: float = 0.85
     KASPI_MATCH_REVIEW_THRESHOLD: float = 0.60
 
+    # --- Kaspi Shop API: BYO-token адаптер (Коммит 12) ---
+    # Флаг ВЫКЛЮЧЕН по умолчанию: до первых живых партнёрских токенов
+    # контур не делает НИ ОДНОГО сетевого вызова (гейт во всех роутах и
+    # клиенте). Токен продавца (BYO — bring your own) хранится только
+    # зашифрованным (MultiFernet, ключи ниже) и ходит в Kaspi исключительно
+    # заголовком X-Auth-Token — никогда в URL/логах/аудите.
+    KASPI_API_ENABLED: bool = False
+    # Whitelist origin: все запросы клиента идут только на этот хост по https
+    # (SSRF-инвариант core/ssrf.py: фиксированный API-хост вне контроля
+    # пользователя). Менять можно только на kaspi.kz-домен — не на произвольный.
+    KASPI_API_BASE_URL: str = "https://kaspi.kz"
+    # Мягкий бюджет вызовов на пользователя в сутки (deficit-токен bucket
+    # в Redis). Гайд §8 не публикует лимиты API — до первого живого токена
+    # (проба, docs/kaspi-api.md §9) держим консервативный дефолт 500/день.
+    KASPI_API_CALLS_PER_DAY: int = 500
+    # Шифрование токенов: MultiFernet. KASPI_TOKEN_ENC_KEY — действующий
+    # Fernet-ключ (urlsafe base64); KASPI_TOKEN_ENC_KEYS — список через
+    # запятую (действующий + предыдущие, для ротации без даунтайма).
+    # prod + KASPI_API_ENABLED без ключей = fail-fast (ensure_production_security).
+    KASPI_TOKEN_ENC_KEY: str = ""
+    KASPI_TOKEN_ENC_KEYS: str = ""
+    # Максимальный размер ответа API (гайд §8: лимит не указан — cap из ТЗ)
+    KASPI_API_MAX_RESPONSE_BYTES: int = 2 * 1024 * 1024
+
     # --- Безопасность парсинга (Коммит 8, F2: zip-bomb guard) ---
     # Потолок СУММАРНОГО несжатого объёма записей zip-архива XLSX/XLSM.
     # Дефолт 512 МБ — прежняя модульная константа parsers/tables.py, вынесена
@@ -378,6 +402,20 @@ def ensure_production_security(s: "Settings | None" = None) -> None:
         raise RuntimeError(
             "ENVIRONMENT=production, но SECRET_KEY (или JWT_SECRET) не задан. "
             "Укажите SECRET_KEY в .env или переменной окружения."
+        )
+
+    # Коммит 12: прод с включённым Kaspi API и без ключей шифрования токенов
+    # — fail-fast. Токены продавцов нельзя хранить открытым текстом, а без
+    # KASPI_TOKEN_ENC_KEY/KASPI_TOKEN_ENC_KEYS контур их и не примет: гейт
+    # здесь, чтобы невключённый флаг не мешал деплою остального стека.
+    if cfg.KASPI_API_ENABLED and not (cfg.KASPI_TOKEN_ENC_KEY or cfg.KASPI_TOKEN_ENC_KEYS):
+        raise RuntimeError(
+            "ENVIRONMENT=production с KASPI_API_ENABLED=true, но не заданы "
+            "KASPI_TOKEN_ENC_KEY/KASPI_TOKEN_ENC_KEYS — токены продавцов Kaspi "
+            "нельзя хранить без шифрования. Сгенерируйте ключ: "
+            'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" '
+            "и задайте KASPI_TOKEN_ENC_KEY в .env (старые ключи — в "
+            "KASPI_TOKEN_ENC_KEYS через запятую), либо выключите KASPI_API_ENABLED."
         )
 
     local = is_local_deployment(cfg)

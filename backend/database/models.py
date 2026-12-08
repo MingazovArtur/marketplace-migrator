@@ -584,3 +584,38 @@ class WaitlistSignup(Base):
     # Метка источника: {"utm_campaign": "..."} — без ПДн
     utm = Column(JSON, default=dict)
     created_at = Column(DateTime, default=utcnow, index=True)
+
+
+class KaspiCredential(Base):
+    """Токен продавца Kaspi Shop API — BYO (Коммит 12).
+
+    Один активный токен на пользователя (unique user_id): перезапись
+    POST /api/kaspi-api/credentials заменяет токен целиком. Токен хранится
+    ТОЛЬКО зашифрованным (MultiFernet, services/kaspi_credentials.py),
+    наружу отдаётся маска «••••1234» (masked_last4). Токен никогда:
+      - не попадает в URL/логи/аудит (клиент шлёт его заголовком
+        X-Auth-Token, логгер клиента исключает заголовки);
+      - не возвращается API (GET отдаёт только маску и время проверки).
+
+    revoke (DELETE) не удаляет строку: revoked_at фиксирует историю,
+    расшифровка отзывает токен из кэша спеков, новый POST создаёт новую
+    строку (старые остаются с revoked_at — аудит 152-ФЗ).
+    """
+
+    __tablename__ = "kaspi_credentials"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # MultiFernet-шифрование: "mf1:<multi-fernet-token>" (см. kaspi_credentials)
+    token_enc = Column(String(512), nullable=False)
+    # Маска для UI: последние 4 символа токена
+    masked_last4 = Column(String(8), nullable=False, default="")
+    # Результат последней проверки токена живым вызовом (GET categories)
+    last_checked_at = Column(DateTime, nullable=True)
+    last_check_ok = Column(Boolean, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+    # Активная запись: NULL = действует; не-NULL = отозвана (история)
+    revoked_at = Column(DateTime, nullable=True, index=True)

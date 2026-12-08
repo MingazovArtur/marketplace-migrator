@@ -17,6 +17,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { productsApi } from '../api/products';
 import * as kaspiApi from '../api/kaspi';
+import KaspiApiTokenCard from '../components/kaspi/KaspiApiTokenCard';
 
 const KASPI_GUIDE_URL = 'https://guide.kaspi.kz/partner/ru/shop/api/goods';
 
@@ -229,6 +230,10 @@ export default function KaspiPage({ isAuthenticated = false, onOpenAuth, onNotif
           </a>
         </div>
       </header>
+
+      {/* Токен Kaspi Shop API (Коммит 12): карточка рендерится только когда
+          контур включен на сервере — иначе файловая полоса честно без API */}
+      <KaspiApiTokenCard onNotify={notify} />
 
       {/* Шаг 1: снапшот каталога */}
       <div className="card" style={{ padding: '1.25rem 1.5rem', marginBottom: '1.25rem' }}>

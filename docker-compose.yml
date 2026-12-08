@@ -202,6 +202,33 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Kaspi Shop API (Коммит 12): сетевые вызовы к kaspi.kz — импорт карточек
+  # и поллинг модерации. Отдельный воркер: pool=solo = concurrency cap 1,
+  # очередь kaspi_api не мешает миграциям. При KASPI_API_ENABLED=false
+  # воркер просто простаивает (задач в очереди нет).
+  celery_kaspi_worker:
+    image: marketplace_backend:latest
+    pull_policy: never
+    container_name: marketplace_celery_kaspi
+    command: celery -A celery_app worker --loglevel=info --pool=solo -Q kaspi_api -n kaspi_worker@%h
+    volumes:
+      - ./backend:/app
+      - media:/app/media
+      - ozon_templates:/app/templates/ozon
+    env_file:
+      - .env
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      backend:
+        condition: service_started
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   frontend:
     build: ./frontend
     container_name: marketplace_frontend

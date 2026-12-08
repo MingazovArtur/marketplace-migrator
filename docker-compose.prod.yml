@@ -216,6 +216,41 @@ services:
     cpus: 1.5
     networks: [internal]
 
+  # Kaspi Shop API (Коммит 12): импорт карточек + поллинг модерации.
+  # concurrency=1 — cap параллельных вызовов к kaspi.kz; очередь kaspi_api
+  # не смешивается с миграциями. Токен приходит из vault (MultiFernet),
+  # в переменных окружении его НЕТ.
+  celery_kaspi:
+    image: marketplace_backend_prod:latest
+    pull_policy: never
+    restart: unless-stopped
+    command: >
+      celery -A celery_app worker
+      --loglevel=info
+      --concurrency=1
+      --prefetch-multiplier=1
+      -Q kaspi_api
+      -n kaspi_worker@%h
+    env_file:
+      - .env
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-${REDIS_URL}}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-${REDIS_URL}}
+    volumes:
+      - media:/app/media
+      - ozon_templates:/app/templates/ozon
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 1024m
+    memswap_limit: 1536m
+    cpus: 0.5
+    networks: [internal]
+
   nginx:
     build:
       context: ./frontend

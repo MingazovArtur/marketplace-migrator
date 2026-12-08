@@ -18,6 +18,7 @@ E-5 (неделя 4): монолит tasks.py (1300+ строк) разбит н
 
 from tasks.catalog_tasks import refresh_specs_task
 from tasks.export_tasks import generate_xlsx_export_task
+from tasks.kaspi_api_tasks import kaspi_api_import_task, kaspi_api_recheck_task
 from tasks.media_tasks import download_photos_task
 from tasks.migrate_tasks import migrate_batch_task, migrate_product_task
 from tasks.progress import get_progress
@@ -31,4 +32,6 @@ __all__ = [
     "download_photos_task",
     "refresh_specs_task",
     "generate_xlsx_export_task",
+    "kaspi_api_import_task",
+    "kaspi_api_recheck_task",
 ]
