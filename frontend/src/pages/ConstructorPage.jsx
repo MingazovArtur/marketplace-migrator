@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import Button from '../components/common/Button';
 import Icon from '../components/icons';
 import { useConstructor } from '../hooks/useConstructor';
+import * as kaspiApi from '../api/kaspi';
 
 /**
  * ConstructorPage — конструктор карточки товара (Коммит 16).
@@ -39,6 +41,17 @@ const ConstructorPage = ({
 }) => {
   const c = useConstructor({ isAuthenticated, onNotify });
   const [openGroups, setOpenGroups] = useState({});
+
+  /* Токен Kaspi API (Коммит 13): при наличии — кнопка «Создать через API»
+     (write-контур на /kaspi), без токена — файловая полоса с тултипом */
+  const kaspiTokenQuery = useQuery({
+    queryKey: ['kaspi-api-token'],
+    queryFn: kaspiApi.getApiTokenInfo,
+    enabled: isAuthenticated,
+    staleTime: 60_000,
+  });
+  const hasKaspiToken = kaspiTokenQuery.data?.data?.has_token === true;
+  const kaspiApiDisabled = kaspiTokenQuery.data?.disabled === true;
 
   const activeIssues = useMemo(() => {
     if (!c.activeCard) return [];
@@ -104,6 +117,28 @@ const ConstructorPage = ({
           </p>
         </div>
         <div className="constructor-head-actions">
+          {!kaspiApiDisabled && isAuthenticated && (
+            <Button
+              variant="outline"
+              title={
+                hasKaspiToken
+                  ? 'Отправить карточки напрямую в Kaspi через API (модерация до 3 рабочих дней)'
+                  : 'Нужен токен Kaspi API — сохраните его на странице Kaspi'
+              }
+              onClick={() => {
+                if (hasKaspiToken) {
+                  window.location.hash = '#/kaspi';
+                  onNotify('Выберите карточки и нажмите DRY-RUN на странице Kaspi');
+                } else {
+                  window.location.hash = '#/kaspi';
+                  onNotify('Сначала сохраните токен Kaspi API (карточка «Токен» на странице Kaspi)');
+                }
+              }}
+            >
+              <Icon name="export" size={16} />
+              {hasKaspiToken ? 'Создать через API' : 'Создать на Kaspi'}
+            </Button>
+          )}
           <Button variant="outline" onClick={c.validateAll} disabled={c.busy || c.cards.length === 0}>
             <Icon name="check" size={16} /> Проверить перед выгрузкой
           </Button>

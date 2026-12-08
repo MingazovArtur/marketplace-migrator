@@ -44,6 +44,7 @@ from routers import (
     import_router,
     kaspi,  # /api/kaspi/* — файловая полоса Kaspi (Коммит 11)
     kaspi_api,  # /api/kaspi-api/* — Shop API: BYO-токен (Коммит 12, flag off)
+    kaspi_write,  # /api/kaspi-write/* — создание карточек через API (Коммит 13)
     photos,
     products,
     profiles,
@@ -330,6 +331,7 @@ app.include_router(public.router)  # публичный превью-конту�
 app.include_router(constructor.router)  # конструктор карточки товара (Коммит 16)
 app.include_router(kaspi.router)  # Kaspi файловая полоса: прайс-лист и привязка (Коммит 11)
 app.include_router(kaspi_api.router)  # Kaspi Shop API: BYO-токен, справочники, импорт (Коммит 12)
+app.include_router(kaspi_write.router)  # Kaspi write-контур: dry-run/commit/rollback + feed (Коммит 13)
 
 # ============================================================
 # Статика: раздача скачанных фото

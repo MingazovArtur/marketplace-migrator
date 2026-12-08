@@ -1466,3 +1466,80 @@ sha256("email:"+email+SECRET_KEY)[:16] (`funnel.hash_email` — тот же
   dist-seo идентична;
 - curl POST /api/public/waitlist: дубль → 200, без consent → 400
   CONSENT_REQUIRED, 6-я попытка с IP → 429 + Retry-After.
+
+## 20. Kaspi Shop API: BYO-токен и write-контур (Коммиты 12–13)
+
+### Коммит 12: адаптер за флагом
+
+`KASPI_API_ENABLED=false` — контур полностью выключен: все `/api/kaspi-api/*`
+→ 404 `KASPI_API_DISABLED`, гейт стоит и в роутерах, и в самом клиенте
+(defense in depth — отложенные celery-задачи тоже не ходят в сеть). Токены
+продавцов — MultiFernet (`KASPI_TOKEN_ENC_KEY`/`KASPI_TOKEN_ENC_KEYS`,
+ротация без даунтайма), наружу только маска «••••1234»; прод + флаг +
+нет ключей = fail-fast при старте. Клиент: whitelist origin (только
+https-домены kaspi.kz), без редиректов, таймаут 10 с, ответ ≤2 МБ, бюджет
+500 вызовов/день/пользователь, circuit breaker 30 с после 5xx, 429 →
+Retry-After. Справочники §2 — кэш per-user 24 ч (`services/kaspi_specs.py`).
+Импорт — очередь `kaspi_api` (отдельный воркер), поллинг модерации
+(гайд §6: до 3 раб. дней) backoff'ом + почасовой recheck до 72 ч, SSE
+`/import-jobs/{id}/events`. Подробности: `docs/kaspi-api.md` §9 (там же —
+план пробы первым живым токеном: гайд лимиты не публикует).
+
+### Коммит 13: ledger создания карточек
+
+`kaspi_write_ops` — аудит-цепочка каждой операции (включая skipped/blocked):
+идемпотентность sha256(user, sku, barcode, body-hash, UTC-день) — повтор
+того же тела в тот же день → `skipped` БЕЗ вызова API; retry только
+`failed`, ≤5 попыток, backoff; rollback — API Kaspi карточки не удаляет
+(гайд §8) → статус `rolled_back` + инструкция ручной деактивации, привязка
+штрихкода НКТ не откатывается (нужен masterSku из кабинета — тоже
+инструкция). Guard'ы (dry-run, ноль write-вызовов):
+
+| Уровень | Guard'ы | Поведение |
+|---|---|---|
+| blocking | BAD_PRICE (≤0/нецелые тенге), NEGATIVE_STOCK, NO_CATEGORY | отправка невозможна |
+| non-confirmable | DUPLICATE_BARCODE, DUPLICATE_CARD (матч со снапшотом), BAD_CATEGORY, MANDATORY_MISSING, ENUM_INVALID, BAD_SKU, BAD_PHOTOS (https) | подтвердить нельзя — чините данные |
+| confirmable | PRICE_DEVIATION (>30% от карточки снапшота) | явный чекбокс (confirm_guards) |
+
+Прайс-лист: методов цен/остатков в API нет (§5) — дифф-предпросмотр
+`POST /api/kaspi/pricelist/preview` против последнего СОБРАННОГО нами
+файла (`kaspi_pricelist_state`), файл собирает файловая полоса Коммита 11
+(confirm фиксирует состояние), инструкция «15 мин / авто 60 мин».
+
+Авто-feed (opt-in): `POST /api/kaspi-write/feed` (явный consent) →
+подписанный публичный URL `/api/public/kaspi-feed/{token}.xml` (в БД
+sha256, токен показывается один раз). Инвариант полного каталога: feed =
+merge(товары, снапшот); снапшота нет или он старше 24 ч → 409
+`KASPI_FEED_STALE` + алерт владельцу — частичный файл не отдаём НИКОГДА
+(§5.2: товары вне файла снимаются с продажи). Revoke = честный 404.
+
+### Реестр 152-ФЗ (дополнение к §19)
+
+- **kaspi_credentials**: токен продавца — секрет (не ПДн профиля),
+  шифруется MultiFernet; отозванные строки остаются (revoked_at) —
+  история изменений токена. Срок: пока токен действует (пользователь
+  может отозвать в любой момент DELETE /api/kaspi-api/credentials).
+- **kaspi_write_ops**: журнал операций (sku, barcode, статусы, sanitized
+  error — БЕЗ токенов и тел ответов Kaspi). Retention 180 дней
+  (`kaspi_write.purge_old_ops`, вызывается тиком Коммита 15) — баланс
+  между разбором инцидентов и вечным хранением.
+- **kaspi_feed_tokens**: sha256-хеши публичных ссылок (не секреты),
+  consent_at фиксирует согласие на авто-загрузку; отозванные остаются.
+- **kaspi_pricelist_state**: агрегат «последний собранный файл» (sku →
+  цена) — техническое состояние, ПДн не содержит.
+
+### Тесты и приёмка
+
+- юнит `tests/test_kaspi_api_client.py` (SSRF/бюджет/CB/429/токен-гигиена),
+  `tests/test_kaspi_credentials.py` (MultiFernet + ротация + маска),
+  `tests/test_kaspi_write.py` (матрица guard'ов, тела §3.2,
+  идемпотентный ключ, инструкции rollback, дифф прайс-листа);
+- e2e `tests/e2e/test_kaspi_api_flow.py` (флаг off = 404 без сети,
+  credentials/спеки/джобы/IDOR), `tests/e2e/test_kaspi_write_flow.py`
+  (dry-run ноль write, commit + ledger, дубль-key → skipped без вызова,
+  guard 409 → подтверждение, partial-failure → retry только failed,
+  rollback-цепочка, ownership, feed полный/409/404/consent, дифф
+  прайс-листа);
+- регресс: 11 (файловая полоса) / конструктор / Uzum / waitlist —
+  полный прогон зелёный, новых миграций у полосы нет (diff в preview —
+  обратная совместимость ответов).

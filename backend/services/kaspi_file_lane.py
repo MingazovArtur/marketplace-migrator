@@ -847,6 +847,7 @@ async def job_preview(db: AsyncSession, user_id: int, job: dict) -> dict:
     """Предпросмотр без побочных эффектов: что войдёт в файл и что снимется."""
     state = await _job_state(db, user_id, job)
     rows = state["rows"]
+    prev_state = await get_pricelist_state(db, user_id)
     return {
         "job_id": job["job_id"],
         "status": job["status"],
@@ -865,6 +866,8 @@ async def job_preview(db: AsyncSession, user_id: int, job: dict) -> dict:
         "format": state["format"],
         "delist": state["delist"],
         "quota": quota_usage(user_id),
+        # Коммит 13: дифф против последнего собранного нами файла
+        "diff": pricelist_diff(rows, prev_state),
     }
 
 
@@ -908,6 +911,12 @@ async def confirm_job(
     job.update(status="confirmed", file=generated["file"], format=generated["format"], confirmed_at=time.time())
     _save_job(job)
 
+    # Коммит 13: дифф считаем ДО записи нового состояния (иначе diff
+    # всегда пустой), затем фиксируем «последний собранный нами файл»
+    prev_state = await get_pricelist_state(db, user_id)
+    diff_vs_previous = pricelist_diff(rows, prev_state)
+    await record_pricelist_state(db, user_id, rows)
+
     file_skus = {r["sku"] for r in rows}
     after = delist_analysis(file_skus, state["catalog_items"])
     return {
@@ -920,6 +929,12 @@ async def confirm_job(
         "download_url": f"/api/kaspi/pricelist/{job['job_id']}/download",
         "quota": quota_usage(user_id),
         "consumed": consumed,
+        "diff": diff_vs_previous,
+        "upload_instruction": (
+            "Загрузите файл в кабинете: Управление товарами → Прайс-лист → "
+            "«Загрузить прайс-лист» (обновление ~15 минут). Для автоматической "
+            "загрузки используйте авто-feed (обновление каждые 60 минут)."
+        ),
     }
 
 
@@ -928,3 +943,70 @@ async def confirm_job(
 
 def quota_usage(user_id: int) -> dict:
     return export_quota.get_quota_usage(user_id, "kaspi")
+
+
+# ==================== Дифф против последнего собранного нами файла (Коммит 13) ====================
+
+
+def pricelist_diff(rows: list[dict], state_rows: list[dict]) -> dict:
+    """Дифф нового прайс-листа против последнего СОБРАННОГО НАМИ файла.
+
+    state_rows — kaspi_pricelist_state.rows ([{sku, price, product_id}]).
+    Показываем: что добавится, что сменит цену (old→new), что не войдёт
+    (= delist по §5.2 — их уже считает delist_analysis, здесь дублируем
+    только «исчезающие из НАШИХ файлов» для наглядности таблицы).
+    """
+    old_by_sku = {str(r.get("sku")): r.get("price") for r in state_rows or []}
+    new_by_sku = {str(r.get("sku")): r.get("price") for r in rows or []}
+
+    added = sorted(set(new_by_sku) - set(old_by_sku))
+    changed = [
+        {"sku": sku, "old": old_by_sku[sku], "new": new_by_sku[sku]}
+        for sku in sorted(set(new_by_sku) & set(old_by_sku))
+        if old_by_sku[sku] != new_by_sku[sku]
+    ]
+    removed = sorted(set(old_by_sku) - set(new_by_sku))
+    return {
+        "added": added,
+        "added_count": len(added),
+        "changed": changed,
+        "changed_count": len(changed),
+        "unchanged_count": sum(
+            1
+            for sku in set(new_by_sku) & set(old_by_sku)
+            if old_by_sku[sku] == new_by_sku[sku]
+        ),
+        "removed_from_our_files": removed,
+        "has_previous_file": bool(old_by_sku),
+    }
+
+
+async def get_pricelist_state(db: AsyncSession, user_id: int) -> list[dict]:
+    from database.models import KaspiPricelistState
+
+    row = (
+        await db.execute(
+            select(KaspiPricelistState).where(KaspiPricelistState.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    return (row.rows if row else []) or []
+
+
+async def record_pricelist_state(db: AsyncSession, user_id: int, rows: list[dict]) -> None:
+    """Зафиксировать «последний собранный нами файл» (база диффа)."""
+    from database.models import KaspiPricelistState
+
+    payload = [
+        {"sku": r["sku"], "price": r.get("price"), "product_id": r.get("product_id")}
+        for r in rows
+    ]
+    row = (
+        await db.execute(
+            select(KaspiPricelistState).where(KaspiPricelistState.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        db.add(KaspiPricelistState(user_id=user_id, rows=payload))
+    else:
+        row.rows = payload
+    await db.commit()

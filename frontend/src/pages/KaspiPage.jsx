@@ -18,6 +18,7 @@ import { useQuery } from '@tanstack/react-query';
 import { productsApi } from '../api/products';
 import * as kaspiApi from '../api/kaspi';
 import KaspiApiTokenCard from '../components/kaspi/KaspiApiTokenCard';
+import KaspiWritePanel from '../components/kaspi/KaspiWritePanel';
 
 const KASPI_GUIDE_URL = 'https://guide.kaspi.kz/partner/ru/shop/api/goods';
 
@@ -345,6 +346,10 @@ export default function KaspiPage({ isAuthenticated = false, onOpenAuth, onNotif
           </div>
         )}
       </div>
+
+      {/* Write-контур (Коммит 13): создание карточек через API — между
+          снапшотом и прайс-листом; скрыт при выключенном контуре */}
+      <KaspiWritePanel products={products} selected={selected} onNotify={notify} />
 
       {/* Шаг 3: прайс-лист */}
       <div className="card" style={{ padding: '1.25rem 1.5rem', marginBottom: '1.25rem' }}>

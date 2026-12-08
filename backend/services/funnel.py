@@ -66,6 +66,15 @@ SERVER_EVENTS = frozenset(
         # карточек конструктора (эмитится в контуре экспорта, ровно один
         # раз на выгрузку с карточками конструктора)
         "constructor_export",
+        # Kaspi write-контур (Коммит 13): dry-run → commit → модерация →
+        # rollback; guard_blocked — отдельное событие для измерения качества
+        # данных; feed_enabled — включение авто-загрузки прайс-листа (consent)
+        "kaspi_write_dryrun",
+        "kaspi_write_ok",
+        "kaspi_write_fail",
+        "kaspi_write_guard_blocked",
+        "kaspi_write_rollback",
+        "kaspi_feed_enabled",
     }
 )
 

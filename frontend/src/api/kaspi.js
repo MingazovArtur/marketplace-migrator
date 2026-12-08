@@ -227,3 +227,100 @@ export function getApiImportJob(jobId) {
     'Задача не найдена',
   );
 }
+
+/* ==================== Write-контур: создание карточек (Коммит 13) ====================
+ *
+ * Dry-run (preview) не делает write-вызовов; commit отправляет партию через
+ * очередь kaspi_api с ledger-идемпотентностью и guard'ами. Rollback честный:
+ * API Kaspi не удаляет карточки — показываем инструкции ручной деактивации.
+ */
+
+export function writePreview({ productIds, category = null }) {
+  return apiRequest(
+    `${API_URL}/kaspi-write/preview`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ product_ids: productIds, category }),
+    },
+    'Dry-run не выполнен',
+  );
+}
+
+export function writeCommit({ jobId, confirmGuards = [] }) {
+  return apiRequest(
+    `${API_URL}/kaspi-write/commit`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: jobId, confirm_guards: confirmGuards }),
+    },
+    'Отправка не выполнена',
+  );
+}
+
+export function writeJob(jobId) {
+  return apiRequest(`${API_URL}/kaspi-write/jobs/${encodeURIComponent(jobId)}`, {}, 'Задача не найдена');
+}
+
+export function writeRetry(jobId) {
+  return apiRequest(
+    `${API_URL}/kaspi-write/retry`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: jobId }),
+    },
+    'Повтор не выполнен',
+  );
+}
+
+export function writeRollback(jobId) {
+  return apiRequest(
+    `${API_URL}/kaspi-write/rollback`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: jobId }),
+    },
+    'Откат не выполнен',
+  );
+}
+
+export function writeOps(skip = 0, limit = 50) {
+  return apiRequest(`${API_URL}/kaspi-write/ops?skip=${skip}&limit=${limit}`, {}, 'Аудит недоступен');
+}
+
+/* Авто-feed (opt-in): публичная ссылка для кабинета Kaspi */
+export function enableFeed({ consent, company = '', merchantid = '' }) {
+  return apiRequest(
+    `${API_URL}/kaspi-write/feed`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ consent, company, merchantid }),
+    },
+    'Не удалось включить авто-feed',
+  );
+}
+
+export function feedStatus() {
+  return apiRequest(`${API_URL}/kaspi-write/feed`, {}, 'Состояние feed недоступно');
+}
+
+export function disableFeed() {
+  return apiRequest(`${API_URL}/kaspi-write/feed`, { method: 'DELETE' }, 'Не удалось выключить feed');
+}
+
+/* Дифф-предпросмотр прайс-листа (файловая полоса, Коммит 13) */
+export function pricelistDiffPreview(jobId) {
+  return apiRequest(
+    `${API_URL}/kaspi/pricelist/preview`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: jobId }),
+    },
+    'Дифф недоступен',
+  );
+}

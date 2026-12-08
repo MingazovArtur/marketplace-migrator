@@ -619,3 +619,122 @@ class KaspiCredential(Base):
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
     # Активная запись: NULL = действует; не-NULL = отозвана (история)
     revoked_at = Column(DateTime, nullable=True, index=True)
+
+
+class KaspiWriteOp(Base):
+    """Ledger операций создания карточек Kaspi через API (Коммит 13).
+
+    Аудит-цепочка КАЖДОЙ операции, включая skipped/blocked: у Kaspi нет
+    метода удаления карточки (гайд §8) — ledger остаётся единственным
+    доказательством «что мы создавали и что с этим стало» для rollback-
+    инструкции и разбора модерации.
+
+    Идемпотентность: idempotency_key = sha256(user_id, sku, barcode,
+    body-hash, UTC-день). Повторный commit того же товара тем же телом
+    в тот же день → статус skipped БЕЗ вызова API (гайд §6: дубль и так
+    привяжется к карточке автоматически — платная ошибка нам не нужна).
+
+    Retry: только failed, максимум 5 попыток, next_retry_at = backoff.
+    Rollback создания: API не удаляет карточки → статус rolled_back +
+    инструкция ручной деактивации в кабинете (см. kaspi_write.ROLLBACK_…).
+
+    Ретеншн: 180 дней, чистка purge_old_ops() (вызывается тиком Коммита 15
+    и scripts/purge). В error — только санитизированные сообщения: БЕЗ
+    токена и БЕЗ тел ответов Kaspi.
+    """
+
+    __tablename__ = "kaspi_write_ops"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_kaspi_write_op_idempotency"),
+        Index("ix_kaspi_write_ops_user_created", "user_id", "created_at"),
+        Index("ix_kaspi_write_ops_job", "job_id"),
+        Index("ix_kaspi_write_ops_status", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Наша write-джоба (Redis kaspi:write:job:{id}), НЕ import code Kaspi
+    job_id = Column(String(48), nullable=False)
+    product_id = Column(Integer, nullable=True)
+    sku = Column(String(64), nullable=False)
+    barcode = Column(String(32), nullable=True)
+    # sha256(user, sku, barcode, body-hash, UTC-day)
+    idempotency_key = Column(String(64), nullable=False)
+    # pending | ok | failed | skipped | blocked | rolled_back
+    status = Column(String(16), nullable=False, default="pending")
+    # Код загрузки Kaspi (из ответа §3.2) и per-SKU state результата §3.3
+    import_code = Column(String(128), nullable=True)
+    import_state = Column(String(32), nullable=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    # Подтверждённые продавцом guard'ы (подтверждаемые: PRICE_DEVIATION,
+    # PARTIAL_PRICELIST) — аудиту нужно «что именно подтвердили»
+    confirmed_guards = Column(JSON, default=list)
+    # Санитизированная причина отказа/ошибки (без токена и тел ответов)
+    error = Column(String(512), nullable=True)
+    # Rollback: инструкция по деактивации применена продавцом вручную
+    rolled_back_at = Column(DateTime, nullable=True)
+    next_retry_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class KaspiFeedToken(Base):
+    """Токен публичного авто-feed прайс-листа (Коммит 13, opt-in).
+
+    Продавец ЯВНО включает авто-загрузку (consent): Kaspi сам забирает
+    XML каждые 60 минут (гайд §5.2) с подписанного публичного URL
+    /api/public/kaspi-feed/{token}.xml. В БД — только sha256(token):
+    сам токен существует единожды (в ответе при включении) и живёт в URL.
+
+    Гарантия полного каталога: feed = merge товаров пользователя со
+    снапшотом каталога; снапшот отсутствует или старше 24 ч → 409 и
+    TG-алерт «обновите снапшот» — частичный файл не отдаём НИКОГДА
+    (товары вне файла снимаются с продажи, §5.2).
+
+    Revoke: enabled=False + purge (URL умирает, Kaspi получает 404).
+    """
+
+    __tablename__ = "kaspi_feed_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_kaspi_feed_token_hash"),
+        Index("ix_kaspi_feed_tokens_user", "user_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    # sha256(urlsafe-токена): перечисление URL невозможно, честный 404
+    token_hash = Column(String(64), nullable=False)
+    enabled = Column(Boolean, nullable=False, default=True)
+    consent_at = Column(DateTime, default=utcnow, nullable=False)
+    company = Column(String(256), default="")
+    merchantid = Column(String(64), default="")
+    last_fetched_at = Column(DateTime, nullable=True)
+    fetch_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=utcnow)
+    revoked_at = Column(DateTime, nullable=True)
+
+
+class KaspiPricelistState(Base):
+    """Последний прайс-лист, СОБРАННЫЙ НАМИ (Коммит 13): база диффа.
+
+    Дифф preview (POST /api/kaspi/pricelist/preview) сравнивает новые
+    строки с последним подтверждённым файлом: что добавится, что сменит
+    цену (old→new), что снимется (delist). Пишется при подтверждении
+    джобы файловой полосы и при генерации feed — «загруженное нами»
+    это наш артефакт, а не кабинет (историю кабинета мы не видим).
+    """
+
+    __tablename__ = "kaspi_pricelist_state"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_kaspi_pricelist_state_user"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    # [{sku, price, product_id}] — только нужное для диффа
+    rows = Column(JSON, nullable=False, default=list)
+    created_at = Column(DateTime, default=utcnow)

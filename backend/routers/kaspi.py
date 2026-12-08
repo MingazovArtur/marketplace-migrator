@@ -64,6 +64,12 @@ class ConfirmRequest(BaseModel):
     full_catalog: bool = False
 
 
+class PricelistPreviewRequest(BaseModel):
+    """Дифф-предпросмотр джобы прайс-листа (Коммит 13)."""
+
+    job_id: str = Field(..., min_length=8, max_length=64)
+
+
 def _safe_disposition(filename: str) -> str:
     ascii_name = "".join(c if ord(c) < 128 else "_" for c in filename).strip("_") or "kaspi.xlsx"
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
@@ -193,6 +199,26 @@ async def confirm_pricelist(
         require_full_catalog_confirm=payload.require_full_catalog_confirm,
         full_catalog=payload.full_catalog,
     )
+
+
+@limiter.limit("10/minute")
+@router.post("/pricelist/preview")
+async def pricelist_diff_preview(
+    request: Request,
+    payload: "PricelistPreviewRequest",
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """Дифф-предпросмотр джобы (Коммит 13): против последнего собранного нами файла.
+
+    delist-guard — как в предпросмотре полосы (товары вне файла снимутся с
+    продажи, §5.2). Файл собирается подтверждением POST /api/kaspi/confirm.
+    """
+    job = lane.load_job(payload.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Задача не найдена или истекла (24 часа)")
+    lane.assert_job_owner(job, current_user.id)
+    return await lane.job_preview(db, current_user.id, job)
 
 
 @limiter.limit("30/minute")
