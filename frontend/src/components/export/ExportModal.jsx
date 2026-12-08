@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Button from '../common/Button';
 import Icon from '../icons';
+import PreexportChecklist from './PreexportChecklist';
 import { PLATFORMS } from '../../utils/platformUtils';
 import { api } from '../../api';
 
@@ -194,6 +195,15 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
   // (errorCountByCanon, blockingFields) на каждый рендер (exhaustive-deps)
   const v = useMemo(() => validation || preview?.validation || {}, [validation, preview]);
   const total = v.total ?? 0;
+  // Коммит 17: товары этой выгрузки для чеклиста сертификатов — выборка
+  // (чекбокс «только выбранные») или вся партия превью (product_ids из API)
+  const checklistIds = useMemo(
+    () =>
+      onlySelected && selectedIds.length > 0
+        ? selectedIds
+        : (preview?.product_ids || []).slice(0, 200),
+    [onlySelected, selectedIds, preview]
+  );
   const withErrors = v.products_with_errors ?? v.with_errors ?? 0;
   const withWarnings = Math.max(0, (v.products_with_warnings ?? v.with_warnings ?? 0) - withErrors);
   const downloadable = total - withErrors;
@@ -671,6 +681,12 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
                 : 'Нет товаров с выбранным статусом.'}
             </p>
           </div>
+        )}
+
+        {/* Коммит 17: чеклист документов и предупреждения проверок
+            (EAN/GTIN + ТН ВЭД) по товарам этой выгрузки */}
+        {total > 0 && checklistIds.length > 0 && (
+          <PreexportChecklist platform={platform} productIds={checklistIds} />
         )}
 
         {total > 0 && v.issues && v.issues.length > 0 && (

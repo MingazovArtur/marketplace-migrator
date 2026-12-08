@@ -1683,3 +1683,108 @@ sync_tick.apply().get()"`).
 | # | Находка | Серьёзность | Статус |
 |---|---|---|---|
 | F1 (ревью 08.12) | retention-чистки (kaspi_write_ops 180 дн., waitlist 12 мес.) существуют, но вызываются только вручную; beat_schedule = один sync-тике — заявленные /privacy сроки хранения не исполняются автоматически | средний | ЗАКРЫТО (Коммит 15.1): beat `purge-kaspi-ops` 03:10 + `purge-waitlist` 03:20 MSK, единый конфиг WAITLIST_RETENTION_MONTHS, только терминальные статусы, идемпотентность |
+
+## 23. Проверки перед выгрузкой: EAN/GTIN + чеклист сертификатов по ТН ВЭД (Коммит 17)
+
+Цель: меньше отказов модерации площадок → доверие и конверсия. Проверки
+справочные, бесплатные и НЕ блокируют выгрузку (сервис бесплатный —
+проверки не становятся paywall); не юридическая консультация.
+
+### Снапшот справочника (гейт коммита)
+
+`backend/static/cert_rules.json` — датированный снапшот (2026-12-08,
+version 1): 34 правила по префиксам ТН ВЭД 2–4 знака (побеждает самый
+длинный: 6109 «футболки 1-го слоя» → сертификат, а не декларация главы
+61) по топ-категориям площадок: одежда/обувь (61/62/63/64/4203,
+6107-6109/6207/6208/6302), детские (6111/6209/8715), игрушки (9503),
+электроника (8471/8504/8509/8516/8517/8518/8528), косметика
+(3303-3307), мебель (9401/9403), посуда (6911/6912/7013/7323/7418/3924),
+СИЗ (6506). Источники — в `_meta.sources` с URL: ПП РФ № 2425
+(ред. 23.04.2026), Решение Коллегии ЕЭК № 76 от 26.08.2025 (игрушки),
+Решение ЕЭК № 91 (перечни к ТР ТС 004/020), ТР ТС 007/008/009/017/
+019/025, решение КТС № 299 (СГР косметики). Сервис ничего не выдумывает:
+непокрытый код → честный `CERT_UNKNOWN` с fix_hint.
+
+### Сервис и единая точка входа
+
+`services/preexport_checks.py`:
+- **Штрихкоды**: переиспользует `barcode.validate_barcode` (GS1 mod-10:
+  EAN-13/EAN-8/UPC-A; длины 9–11/14 — checksum_warning; не-цифры/длина
+  вне 8–14 — предупреждение о формате). Коды: `BARCODE_MISSING`,
+  `BARCODE_CHECKSUM`, `BARCODE_DUPLICATE` (внутри батча — у второго
+  товара). Severity по `PLATFORM_BARCODE_STRICT` (парсер как
+  CORS_ORIGINS: list/CSV/JSON; дефолт — пустое множество → все warning,
+  честно: площадки сами решают).
+- **ТН ВЭД**: кода нет + категория регулируемая (suggested-коды из того
+  же движка, что /api/tnved/suggest) → `TNVED_MISSING_REGULATED` (warning)
+  с топ-3 кодами; код есть → чеклист документов по снапшоту.
+- **Сертификаты**: `CERT_MISSING` (статус missing/unknown в чеклисте
+  пользователя), `CERT_EXPIRED` (срок прошёл), `CERT_UNKNOWN` (код вне
+  снапшота) — warning с fix_hint. Без cert_docs (анонимное превью)
+  CERT-коды не эмитятся — статусы ещё не заполнялись.
+- `run(products, platform, cert_docs=None)` — единая точка: подключена в
+  `export_validator.validate_products` → проверки автоматически во всех
+  поверхностях: export-preview, конструктор (validate_cards, батчевые
+  проверки с anon-ключами), публичное превью (aggregate_issues отдаёт
+  коды в IssuesChips), Kaspi dry-run (job.preexport + public_job),
+  отчёт выгрузки (validate_export: preexport-блок со статусами из БД).
+  Кэш справочника 24 ч (TTL, как справочники Kaspi §2).
+
+### Модель и эндпоинты
+
+- Миграция `c3d4e5f6a7b8`: `product_cert_docs` (product_id FK CASCADE,
+  doc_type certificate|declaration|sgr|refusal_letter, status
+  have|missing|unknown|not_required, number, expires_at, updated_at;
+  UNIQUE(product_id, doc_type)).
+- `GET /api/preexport/checks?ids=&platform=` (30/min/user, батч ≤ 500,
+  IDOR: чужие ID молча исключаются) → {issues, checklist, disclaimer}.
+- `PATCH /api/products/{id}/certs` (60/min, ownership-404) — upsert
+  статусов/номера/срока.
+- `GET /api/preexport/cert-rules?tnved=` (60/min) — запись справочника:
+  matched + snapshot_date + sources + disclaimer.
+- Воронка: `preexport_check_run`, `cert_status_set` (SERVER_EVENTS).
+
+### UI и SEO
+
+- `PreexportChecklist` (export-modal): чипы проблем в языке IssuesChips
+  + на каждый требуемый документ radio have/missing/unknown/
+  not_required + номер/срок + «Сохранить» (PATCH) + дисклеймер.
+  Превью отдаёт `product_ids` выборки для блока.
+- Конструктор: issues дописываются в «Проверку карточки», чеклист
+  документов активной карточки — в блоке валидации (read-only, статусы —
+  в окне выгрузки).
+- Kaspi dry-run: `PreexportChips` — «Справочно перед отправкой (не
+  блокирует)», warning-и НЕ guard'ы.
+- Публичное превью: warning-и preexport видны анониму (строитель
+  доверия до регистрации), чипы по кодам из aggregate_issues.
+- SEO-страница `/proverka-kartochki-pered-vygruzkoy` (pages.json, CTA →
+  /app/demo, дисклеймер + снапшот-честность в контенте) + перелинковка
+  со всех страниц ошибок oshibki-zagruzki-*; drift-гейт
+  `preexport-seo.drift.test.mjs` (6 инвариантов, включая sitemap).
+
+### Тесты
+
+- юнит `tests/test_preexport_checks.py`: GS1-векторы (валидные
+  EAN-13/EAN-8/UPC-A, ведущие нули, битая контрольная цифра, длины
+  9/14, не-цифры), дубли в батче, strict-платформа эскалирует severity,
+  самый длинный префикс побеждает, регулируемые/нерегулируемые
+  категории, CERT_UNKNOWN/CERT_MISSING/CERT_EXPIRED/not_required,
+  схема снапшота (дата/источники/префиксы/enum), TTL кэша + reset,
+  парсер конфига;
+- e2e `tests/e2e/test_preexport_flow.py`: сценарий приёмки (битый EAN +
+  9503 без сертификата → чеклист → проставил have+срок → warning ушёл →
+  превью без ошибок), CERT_EXPIRED, ownership (404 чужому), валидация
+  enum/дат/батча, cert-rules (покрыт/не покрыт), funnel-события,
+  публичное превью показывает warning-и без CERT_MISSING;
+- фронт: `PreexportChecklist.test.jsx` (чипы, radio, PATCH, дисклеймер,
+  зелёная сводка), drift-гейт SEO.
+
+### Реестр бэклога
+
+| # | Пункт | Статус |
+|---|---|---|
+| 17 (B) | Проверки перед выгрузкой: checksum EAN/GTIN + чеклист сертификатов по ТН ВЭД | ГОТОВО (этот коммит): снапшот-гейт соблюдён, непокрытые коды честно предупреждаются, проверки бесплатны и не блокируют |
+| 18 (D) | AI-дозаполнение/перевод UZ | бэклог |
+| 19 (E) | public API/webhooks | бэклог |
+| 20 (A) | агентский режим | бэклог |
+| 14, 9 | по гейтам (write-каналы площадок) | ожидание |

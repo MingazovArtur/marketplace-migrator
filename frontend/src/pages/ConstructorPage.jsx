@@ -61,6 +61,16 @@ const ConstructorPage = ({
   const errorIssues = activeIssues.filter((i) => i.level === 'error');
   const warnIssues = activeIssues.filter((i) => i.level !== 'error');
 
+  /* Коммит 17: чеклист документов активной карточки из прогона валидации
+   * (validate_cards отдаёт preexport.checklist по всем карточкам партии) */
+  const activeCardChecklist = useMemo(() => {
+    if (!c.activeCard) return [];
+    const entry = (c.validation?.preexport?.checklist || []).find(
+      (x) => String(x.product_id) === String(c.activeCard.id)
+    );
+    return (entry?.required || []).filter((d) => d.status !== 'not_required');
+  }, [c.activeCard, c.validation]);
+
   const toggleGroup = (g) => setOpenGroups((s) => ({ ...s, [g]: !s[g] }));
 
   /* Выгрузка: авторизован — существующий контур экспорта (модалка
@@ -390,6 +400,31 @@ const ConstructorPage = ({
                         <Icon name="warning" size={14} /> {i.message}
                       </p>
                     ))}
+
+                    {/* Коммит 17: чеклист документов по ТН ВЭД активной
+                        карточки (статусы отмечаются в окне выгрузки) */}
+                    {activeCardChecklist.length > 0 && (
+                      <div style={{ marginTop: '0.5rem' }}>
+                        <p className="constructor-hint" style={{ marginBottom: '0.25rem' }}>
+                          Документы по коду ТН ВЭД (справочно):
+                        </p>
+                        {activeCardChecklist.map((doc) => (
+                          <p
+                            key={doc.doc_type}
+                            className="constructor-issue"
+                            style={{ background: 'var(--bg-secondary, #f6f7f9)', borderRadius: 6, padding: '0.35rem 0.5rem' }}
+                          >
+                            <Icon name="book" size={14} /> <b>{doc.doc_label}</b> · {doc.regulation}
+                            {doc.note ? ` — ${doc.note}` : ''}
+                          </p>
+                        ))}
+                        <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0 }}>
+                          Чеклист справочный и не является юридической консультацией: финальное
+                          решение — орган по сертификации. Статусы документов отметьте в окне
+                          выгрузки.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </form>

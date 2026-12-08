@@ -82,6 +82,10 @@ SERVER_EVENTS = frozenset(
         "sync_pricelist_ready",
         "sync_tg_sent",
         "sync_auto_commit",
+        # Коммит 17: проверки перед выгрузкой — прогон чеклиста и правка
+        # статусов документов (сколько пользователей готовит документы)
+        "preexport_check_run",
+        "cert_status_set",
     }
 )
 

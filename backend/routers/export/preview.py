@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.auth import get_current_user
 from core.platforms import Platform
 from core.rate_limit import limiter
-from database.models import PlatformCategorySpec, User
+from database.models import PlatformCategorySpec, ProductCertDoc, User
 from database.session import get_async_db
 from routers.export._queries import (
     get_products_for_export_async,
@@ -69,6 +69,7 @@ async def export_preview(
                 "with_warnings": 0,
                 "with_errors": 0,
                 "issues": [],
+                "preexport": {"checklist": [], "barcode_strict": False},
             },
             "incremental": incremental,
         }
@@ -83,6 +84,9 @@ async def export_preview(
         "rows": rows,
         "validation": validation,
         "incremental": incremental,
+        # Коммит 17: id выборки — для блока чеклиста сертификатов в модалке
+        # экспорта (GET /api/preexport/checks по этим товарам)
+        "product_ids": [p["id"] for p in products if p.get("id") is not None],
     }
 
 
@@ -128,6 +132,37 @@ async def validate_export(
     result = validate_products_by_specs(product_dicts, specs_by_category, platform)
     result["missing_specs"] = missing_specs
     result["incremental"] = incremental
+
+    # Коммит 17: сводка чеклиста сертификатов в отчёте выгрузки (статусы
+    # документов из БД + issues по ним — рядом со spec-issues)
+    from services import preexport_checks
+
+    product_ids = [p.id for p in products]
+    cert_rows = (
+        (await db.execute(select(ProductCertDoc).where(ProductCertDoc.product_id.in_(product_ids))))
+        .scalars()
+        .all()
+    )
+    cert_docs: dict[int, dict] = {}
+    for row in cert_rows:
+        cert_docs.setdefault(row.product_id, {})[row.doc_type] = {
+            "status": row.status,
+            "number": row.number,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        }
+    pre = preexport_checks.run(product_dicts, platform, cert_docs=cert_docs)
+    result["preexport"] = {
+        "checklist": pre["checklist"],
+        "barcode_strict": pre["barcode_strict"],
+        "issues": [
+            {"product_id": int(pid), "issues": rows}
+            for pid, rows in pre["issues_by_product"].items()
+        ],
+        "disclaimer": (
+            "Чеклист справочный и не является юридической консультацией: "
+            "финальное решение — орган по сертификации."
+        ),
+    }
     return result
 
 

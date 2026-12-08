@@ -586,6 +586,42 @@ class WaitlistSignup(Base):
     created_at = Column(DateTime, default=utcnow, index=True)
 
 
+class ProductCertDoc(Base):
+    """Статус документа подтверждения соответствия у товара (Коммит 17).
+
+    Пользователь сам отмечает, какие документы есть (чеклист перед
+    выгрузкой: «сертификат / декларация / СГР / отказное письмо»).
+    Список ТРЕБУЕМЫХ документов не выдумывается: он выводится из кода
+    ТН ВЭД товара по снапшоту static/cert_rules.json (ПП РФ 2425,
+    ТР ТС/ЕАЭС — источники в _meta файла). Сервис справочный: чеклист
+    помогает подготовиться к модерации площадки и не является
+    юридической консультацией.
+
+    Одна строка на (товар, тип документа): upsert из
+    PATCH /api/products/{id}/certs. Номер и срок — опциональные поля
+    (для собственного чеклиста продавца; наружу только владельцу).
+    """
+
+    __tablename__ = "product_cert_docs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    product_id = Column(
+        Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # certificate | declaration | sgr | refusal_letter
+    doc_type = Column(String(16), nullable=False)
+    # have | missing | unknown | not_required (статус по чеклисту)
+    status = Column(String(16), nullable=False, default="unknown")
+    number = Column(String(64), nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("product_id", "doc_type", name="uq_product_cert_doc"),
+        Index("ix_product_cert_docs_product", "product_id"),
+    )
+
+
 class KaspiCredential(Base):
     """Токен продавца Kaspi Shop API — BYO (Коммит 12).
 

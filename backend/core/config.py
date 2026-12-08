@@ -166,6 +166,34 @@ class Settings(BaseSettings):
     # расписанию celery beat 03:20 MSK (tasks.purge_waitlist), а скрипт
     # и сервис default-ят на это значение (services.waitlist.purge_stale).
     WAITLIST_RETENTION_MONTHS: int = 12
+    # Коммит 17: площадки, где битый/дублевый штрихкод — ошибка, а не
+    # предупреждение (по умолчанию ПУСТО: все проверки перед выгрузкой —
+    # warning, честно: каждая площадка сама решает, что блокирует).
+    # Формат — как CORS_ORIGINS: JSON-массив или CSV в .env.
+    PLATFORM_BARCODE_STRICT: Annotated[set[str], NoDecode] = set()
+
+    @field_validator("PLATFORM_BARCODE_STRICT", mode="before")
+    @classmethod
+    def _parse_barcode_strict(cls, v):
+        """['ozon'] | 'ozon,kaspi' | '["ozon"]' | '' → set."""
+        if isinstance(v, set):
+            return v
+        if isinstance(v, (list, tuple)):
+            return {str(x).strip().lower() for x in v if str(x).strip()}
+        if isinstance(v, str):
+            v = v.strip()
+            if not v:
+                return set()
+            if v.startswith("["):
+                try:
+                    parsed = json.loads(v)
+                    return {
+                        str(x).strip().lower() for x in parsed if str(x).strip()
+                    } if isinstance(parsed, list) else set()
+                except json.JSONDecodeError:
+                    return set()
+            return {x.strip().lower() for x in v.split(",") if x.strip()}
+        return set()
     # Тизер пакетов для гейта (JSON-строка — как CORS_ORIGINS, чтобы .env
     # не требовал кавычек и экранирования)
     PUBLIC_PACKS_TEASER: str = (

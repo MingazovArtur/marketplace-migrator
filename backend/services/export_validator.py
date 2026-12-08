@@ -291,12 +291,28 @@ def has_errors(issues: list[dict]) -> bool:
 
 
 def validate_products(products: list[dict], platform: str) -> dict:
-    """Сводка валидации: сколько готово / с предупреждениями / с ошибками."""
+    """Сводка валидации: сколько готово / с предупреждениями / с ошибками.
+
+    Коммит 17: сюда же дописываются issues из preexport_checks.run()
+    (EAN/GTIN checksum + чеклист сертификатов по ТН ВЭД) — единый источник
+    => проверки автоматически видны во всех поверхностях: export-preview,
+    конструктор, публичное превью, Kaspi dry-run, отчёт выгрузки.
+    Сертификатные статусы (CERT_MISSING/CERT_EXPIRED) подключаются
+    отдельным параметром cert_docs поверхностями, у которых есть БД
+    (роуты экспорта); анонимный превью-контур получает barcode/TNVED-
+    предупреждения и чеклист без статусов.
+    """
+    from services import preexport_checks
+
+    preexport = preexport_checks.run(products, platform)
+
     issues_by_product = []
     ready = with_warnings = with_errors = 0
 
     for p in products:
-        issues = validate_product(p, platform)
+        issues = validate_product(p, platform) + preexport["issues_by_product"].get(
+            str(p.get("id")), []
+        )
         levels = {i["level"] for i in issues}
         if "error" in levels:
             with_errors += 1
@@ -319,6 +335,12 @@ def validate_products(products: list[dict], platform: str) -> dict:
         "with_warnings": with_warnings,
         "with_errors": with_errors,
         "issues": issues_by_product[:50],
+        # Коммит 17: чеклист требуемых документов (для блока в UI) и
+        # признак strict-режима штрихкодов площадки
+        "preexport": {
+            "checklist": preexport["checklist"],
+            "barcode_strict": preexport["barcode_strict"],
+        },
     }
 
     # Коммит 10.1, реестр отклонений №3: счётчик товаров, у которых русский

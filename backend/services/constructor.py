@@ -810,9 +810,31 @@ async def validate_cards(db: AsyncSession, cards: list[dict], platform: str) -> 
         level = issue.get("level") or issue.get("severity") or "warning"
         return {**issue, "level": level}
 
+    # Коммит 17: preexport-проверки (EAN/GTIN checksum + чеклист ТН ВЭД)
+    # по всей партии карточек — батчевые проверки (дубли штрихкодов)
+    # требуют весь список; issues дописываются к каждой карточке.
+    # Анонимные карточки (id=None) получают синтетический ключ anon-N,
+    # иначе все их issues склеились бы в один ключ "None".
+    from services import preexport_checks
+
+    preexport_keys: dict[int, str] = {}
+    export_dicts_all = []
+    for idx, card in enumerate(cards):
+        if str(card.get("platform") or platform) != platform:
+            continue
+        export_dict = card_to_export_dict(card)
+        key = str(card.get("id")) if card.get("id") is not None else f"anon-{idx}"
+        export_dict["id"] = key
+        preexport_keys[idx] = key
+        export_dicts_all.append(export_dict)
+    try:
+        preexport = preexport_checks.run(export_dicts_all, platform)
+    except Exception:  # noqa: BLE001 — справочный блок, не роняет валидацию
+        preexport = {"issues_by_product": {}, "checklist": [], "barcode_strict": False}
+
     results = []
     ready_count = 0
-    for card in cards:
+    for loop_idx, card in enumerate(cards):
         if str(card.get("platform") or platform) != platform:
             results.append(
                 {
@@ -853,6 +875,10 @@ async def validate_cards(db: AsyncSession, cards: list[dict], platform: str) -> 
                     }
                     for field in placeholders
                 ]
+        # Коммит 17: справочные проверки партии (ключ карточки — id или anon-N)
+        issues = issues + preexport["issues_by_product"].get(
+            preexport_keys.get(loop_idx, ""), []
+        )
         has_errors = any(i.get("level") == "error" for i in issues)
         if not has_errors:
             ready_count += 1
@@ -869,6 +895,11 @@ async def validate_cards(db: AsyncSession, cards: list[dict], platform: str) -> 
         "total": len(results),
         "ready": ready_count,
         "results": results,
+        # Коммит 17: чеклист требуемых документов для блока в UI
+        "preexport": {
+            "checklist": preexport["checklist"],
+            "barcode_strict": preexport["barcode_strict"],
+        },
     }
 
 

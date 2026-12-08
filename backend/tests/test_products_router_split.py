@@ -26,6 +26,8 @@ EXPECTED_ROUTES = {
     ("/api/products/{product_id}", "DELETE"),
     ("/api/products/{product_id}", "GET"),
     ("/api/products/{product_id}", "PATCH"),
+    # Коммит 17: upsert статусов документов чеклиста перед выгрузкой
+    ("/api/products/{product_id}/certs", "PATCH"),
     ("/api/products/{product_id}/logistics", "PUT"),
     ("/api/stats", "GET"),
 }

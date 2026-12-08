@@ -52,6 +52,68 @@ function GuardBadge({ guard }) {
   );
 }
 
+/* Коммит 17: чипы справочных проверок dry-run (EAN checksum + чеклист
+ * ТН ВЭД) — в языке IssuesChips; warning-и, НЕ guard'ы: решение за продавцом */
+const PREEXPORT_LABELS = {
+  BARCODE_MISSING: 'нет штрихкода',
+  BARCODE_CHECKSUM: 'штрихкод не сходится',
+  BARCODE_DUPLICATE: 'дубль штрихкода',
+  TNVED_MISSING_REGULATED: 'нужен ТН ВЭД',
+  CERT_MISSING: 'нет документа',
+  CERT_EXPIRED: 'документ истёк',
+  CERT_UNKNOWN: 'код не в справочнике',
+};
+
+function PreexportChips({ preexport }) {
+  const issues = preexport?.issues_by_product || {};
+  const counts = new Map();
+  Object.values(issues)
+    .flat()
+    .forEach((i) => {
+      const e = counts.get(i.code) || { code: i.code, level: i.level, count: 0 };
+      e.count += 1;
+      if (i.level === 'error') e.level = 'error';
+      counts.set(i.code, e);
+    });
+  const chips = [...counts.values()];
+  if (chips.length === 0) return null;
+  return (
+    <div
+      style={{
+        marginTop: '0.75rem',
+        padding: '0.6rem 0.8rem',
+        background: '#fff8e6',
+        border: '1px solid #f0c36d',
+        borderRadius: 10,
+        fontSize: '0.85rem',
+      }}
+    >
+      <b>⚠️ Справочно перед отправкой (не блокирует):</b>{' '}
+      {chips.map((c) => (
+        <span
+          key={c.code}
+          title="Проверки справочные: финальное решение — орган по сертификации и Kaspi"
+          style={{
+            display: 'inline-block',
+            margin: '0.15rem 0.25rem 0.15rem 0',
+            padding: '0.1rem 0.55rem',
+            borderRadius: 999,
+            background: c.level === 'error' ? '#fdeceb' : '#fdf3dd',
+            border: `1px solid ${c.level === 'error' ? '#b3261e' : '#e0a92e'}`,
+            color: c.level === 'error' ? '#b3261e' : '#8a6116',
+          }}
+        >
+          {PREEXPORT_LABELS[c.code] || c.code.toLowerCase()} · {c.count}
+        </span>
+      ))}
+      <div style={{ marginTop: '0.3rem', fontSize: '0.75rem', color: '#8a8f98' }}>
+        Чеклист справочный и не является юридической консультацией: финальное решение — орган по
+        сертификации.
+      </div>
+    </div>
+  );
+}
+
 export default function KaspiWritePanel({ products, selected, onNotify }) {
   const [preview, setPreview] = useState(null);
   const [category, setCategory] = useState('');
@@ -198,6 +260,7 @@ export default function KaspiWritePanel({ products, selected, onNotify }) {
                   <span style={{ color: '#b3261e' }}> · заблокировано guard'ами: {preview.summary.blocked}</span>
                 )}
               </p>
+              <PreexportChips preexport={preview.preexport} />
               <div style={{ maxHeight: 300, overflow: 'auto', border: '1px solid #eef0f5', borderRadius: 10, marginBottom: '0.75rem' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead>

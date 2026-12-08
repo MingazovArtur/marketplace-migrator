@@ -461,6 +461,10 @@ async def preview(db, user_id: int, product_ids: list[int], category_fallback: s
         "category_fallback": category_fallback,
         "product_ids": [p.id for p in products],
         "rows": rows,
+        # Коммит 17: справочные проверки перед выгрузкой (EAN checksum,
+        # чеклист сертификатов по ТН ВЭД) — warning-и, НЕ guard'ы: dry-run
+        # не блокируется, решения остаёт за продавцом. Ключ — product_id.
+        "preexport": _preexport_for_products(products),
     }
     _save_job(job)
 
@@ -476,6 +480,33 @@ async def preview(db, user_id: int, product_ids: list[int], category_fallback: s
     )
     # Полная джоба (с телами импорта) — роутер отдаёт public_job()
     return job
+
+
+def _preexport_for_products(products) -> dict:
+    """Коммит 17: preexport-проверки для dry-run payload (см. services/
+    preexport_checks.py). Сбой проверок не роняет dry-run — пустой ответ."""
+    try:
+        from services import preexport_checks
+
+        dicts = [
+            {
+                "id": p.id,
+                "name": p.name,
+                "category": p.category,
+                "barcode": p.barcode,
+                "okpd_code": p.okpd_code,
+            }
+            for p in products
+        ]
+        result = preexport_checks.run(dicts, "kaspi")
+        return {
+            "issues_by_product": result["issues_by_product"],
+            "checklist": result["checklist"],
+            "barcode_strict": result["barcode_strict"],
+        }
+    except Exception as e:  # noqa: BLE001 — справочный блок, не роняет dry-run
+        logger.warning("kaspi_write: preexport-проверки пропущены: %s", e)
+        return {"issues_by_product": {}, "checklist": [], "barcode_strict": False}
 
 
 async def _maybe(fn, *args):
@@ -521,6 +552,12 @@ def public_job(job: dict) -> dict:
         "created_at": job.get("created_at"),
         "rows": rows,
         "summary": job_summary(job),
+        # Коммит 17: справочные проверки (EAN/TN ВЭД/сертификаты) — warning-и
+        "preexport": job.get("preexport") or {
+            "issues_by_product": {},
+            "checklist": [],
+            "barcode_strict": False,
+        },
     }
 
 

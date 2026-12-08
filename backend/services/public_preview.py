@@ -706,7 +706,13 @@ def aggregate_issues(products: list[dict], platform: str) -> list[dict]:
 
     for block in validation["issues"]:
         for issue in block["issues"]:
-            code, hint = _code_for(issue["field"], issue["message"])
+            # Коммит 17: preexport-проверки несут свой код (BARCODE_CHECKSUM,
+            # TNVED_MISSING_REGULATED, CERT_MISSING...) — не маппим по полю
+            code, hint = (
+                (issue["code"], issue.get("fix_hint") or "Проверьте по требованиям площадки")
+                if issue.get("code")
+                else _code_for(issue["field"], issue["message"])
+            )
             entry = buckets.get(code)
             if entry is None:
                 entry = {
