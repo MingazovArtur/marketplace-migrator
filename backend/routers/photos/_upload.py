@@ -68,6 +68,15 @@ async def upload_photo_files(
                 detail=f"Файл «{upload.filename}»: поддерживаются только JPG, JPEG, PNG, WEBP",
             )
 
+        # R56 (аудит 08.12): пред-check по спуленному размеру ДО чтения в
+        # память (как в /import/file) — иначе гигабайтный файл сначала
+        # целиком попадал в RAM и только потом отвергался
+        if upload.size is not None and upload.size > MAX_FILE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Файл «{upload.filename}» превышает лимит 10 МБ",
+            )
+
         data = await upload.read()
         if not data:
             continue

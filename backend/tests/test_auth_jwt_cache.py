@@ -163,3 +163,61 @@ async def test_get_current_user_reuses_cache(monkeypatch):
     )
     assert user.id == 1
     assert counter.calls == 1
+
+
+# ---------------------------------------------------------------------------
+# R56 (аудит 08.12): cookie-сессии в идентификации (rate-limiter / баны)
+# ---------------------------------------------------------------------------
+
+
+def make_cookie_request(access_token: str):
+    """Request с httpOnly-cookie access_token (браузерный контур)."""
+    raw_headers = [(b"cookie", f"access_token={access_token}".encode())]
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": raw_headers,
+        "query_string": b"",
+    }
+    return Request(scope)
+
+
+def test_cookie_session_identified(monkeypatch):
+    """R56: без Authorization, но с cookie — payload декодируется
+    (раньше возвращался None: лимиты считались по IP, бан user:{id}
+    на cookie-контур не действовал)."""
+    counter = _DecodeCounter()
+    monkeypatch.setattr(auth_core, "decode_token", counter)
+    req = make_cookie_request("tok-cookie-1")
+
+    p = get_jwt_payload_cached(req)
+    assert p is counter.payload
+    assert counter.calls == 1
+
+    # повторный вызов — из кэша
+    assert get_jwt_payload_cached(req) is counter.payload
+    assert counter.calls == 1
+
+
+def test_bearer_takes_priority_over_cookie(monkeypatch):
+    """Authorization приоритетнее cookie (как в get_current_user)."""
+    seen = []
+
+    def fake_decode(token):
+        seen.append(token)
+        return {"sub": "1"}
+
+    monkeypatch.setattr(auth_core, "decode_token", fake_decode)
+    req = make_request(token_bearer="tok-bearer", headers={"cookie": "access_token=tok-cookie"})
+    assert get_jwt_payload_cached(req) == {"sub": "1"}
+    assert seen == ["tok-bearer"]
+
+
+def test_rate_limit_identifier_uses_cookie_user(monkeypatch):
+    """R56: get_user_identifier для cookie-сессии возвращает user:<id>."""
+    from core.rate_limit import get_user_identifier
+
+    monkeypatch.setattr(auth_core, "decode_token", lambda t: {"sub": "42"})
+    req = make_cookie_request("tok-cookie-42")
+    assert get_user_identifier(req) == "user:42"

@@ -199,9 +199,13 @@ def _sync_kaspi(db, user_id: int) -> dict:
     artifact_path = artifact_dir / artifact_name
     artifact_path.write_bytes(xml)
 
-    # Подписанная ссылка TTL 7 дней: токен → путь (Redis)
+    # Подписанная ссылка TTL 7 дней: токен → «user_id|путь» (Redis).
+    # R56 (аудит 08.12): ссылка привязана к аккаунту — раньше путь по
+    # токену мог скачать любой аутентифицированный пользователь
     link_token = secrets.token_urlsafe(24)
-    redis_client.set(ARTIFACT_PREFIX + link_token, str(artifact_path), ex=ARTIFACT_TTL_SEC)
+    redis_client.set(
+        ARTIFACT_PREFIX + link_token, f"{user_id}|{artifact_path}", ex=ARTIFACT_TTL_SEC
+    )
 
     # Квота: артефакт тика — как выгрузка (дедуп по парам в месяце);
     # исчерпана → честно уведомляем, но файл всё равно готов
@@ -296,12 +300,26 @@ def _alert_stale_feeds() -> None:
 # ---------------------------------------------------------------------------
 
 
-def resolve_artifact(link_token: str) -> str | None:
-    """Токен → путь файла (TTL проверяет Redis). None — ссылка мертва."""
+def resolve_artifact(link_token: str) -> tuple[int | None, str | None]:
+    """Токен → (user_id, путь файла). TTL проверяет Redis.
+
+    Возвращает (None, None) — ссылка мертва/истекла. R56 (аудит 08.12):
+    в Redis пишется «user_id|path» — ссылка привязана к аккаунту.
+    user_id=None: легаси-запись до деплоя (TTL 7 дней — вымрет сама)
+    либо повреждённое значение; роутер решает, как обрабатывать.
+    """
     try:
-        return redis_client.get(ARTIFACT_PREFIX + link_token)
+        raw = redis_client.get(ARTIFACT_PREFIX + link_token)
     except Exception:  # pragma: no cover
-        return None
+        return None, None
+    if raw is None:
+        return None, None
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="ignore")
+    owner, sep, path = raw.partition("|")
+    if sep and owner.isdigit():
+        return int(owner), path
+    return None, str(raw)
 
 
 def artifact_filename(path: str) -> str:

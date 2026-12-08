@@ -51,13 +51,24 @@ def create_admin(email: str, username: str, password: str):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        print("Использование: python create_admin.py <email> <username> <password>")
-        print("Пример: python create_admin.py admin@example.com admin admin123")
-        sys.exit(1)
+    # R56 (аудит 08.12): пароль из argv виден в `ps axuw` и истории shell —
+    # как в scripts/set_password.py (R44/F5), просим через getpass.
+    # Позиционный режим сохранён для автоматизации, но предупреждает.
+    if len(sys.argv) == 4:
+        email, username, password = sys.argv[1], sys.argv[2], sys.argv[3]
+        print("⚠️  Пароль в командной строке виден в истории shell и `ps` — используйте интерактивный ввод")
+    elif len(sys.argv) == 3:
+        import getpass
 
-    email = sys.argv[1]
-    username = sys.argv[2]
-    password = sys.argv[3]
+        email, username = sys.argv[1], sys.argv[2]
+        password = getpass.getpass("Пароль администратора: ")
+        if not password:
+            print("❌ Пустой пароль")
+            sys.exit(1)
+    else:
+        print("Использование: python create_admin.py <email> <username> [password]")
+        print("Без пароля — интерактивный ввод (getpass, рекомендуется)")
+        print("Пример: python create_admin.py admin@example.com admin")
+        sys.exit(1)
 
     create_admin(email, username, password)

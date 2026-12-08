@@ -26,6 +26,28 @@ from routers.import_router._support import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _loggable_url(url: str) -> str:
+    """URL для журнала операций: scheme://host, БЕЗ query и userinfo.
+
+    R56 (аудит 08.12): в query/userinfo YML-ссылки могут жить секреты
+    (?token=…, user:pass@host) — раньше весь URL целиком попадал в
+    file_operation_logs.filename. В UI имя файла для import_yml не
+    показывается, но оседать в БД секретам незачем. Нестроки и не-URL
+    (мок-ключи) — как есть, обрезанные до 100 символов.
+    """
+    if not isinstance(url, str) or "://" not in url:
+        return str(url)[:100]
+    try:
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.netloc}"[:100]
+    except ValueError:
+        return str(url)[:100]
+
+
 router = APIRouter()
 
 
@@ -147,7 +169,7 @@ async def import_products(
                 user_id=current_user.id,
                 operation="import_yml",
                 platform="yandex",
-                filename=auth_key[:100],
+                filename=_loggable_url(auth_key),
                 mode=None,
                 status="error",
                 total_rows=0,
@@ -207,7 +229,7 @@ async def import_products(
             user_id=current_user.id,
             operation="import_yml",
             platform="yandex",
-            filename=auth_key[:100],
+            filename=_loggable_url(auth_key),
             mode=None,
             status="success",
             total_rows=imported_count,

@@ -48,7 +48,9 @@ yarn-error.log*
 logs/
 
 # === Docker ===
-.dockerignore
+# R56 (аудит 08.12): .dockerignore убран из .gitignore — он закоммичен
+# (backend/.dockerignore) и должен попадать в репозиторий, иначе каждый
+# клон собирал образ с локальными артефактами (migrator.db и т.п.)
 
 # === Тесты и покрытие ===
 .pytest_cache/

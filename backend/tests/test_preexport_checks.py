@@ -303,3 +303,56 @@ def test_platform_barcode_strict_config_parsing():
     } == Settings(PLATFORM_BARCODE_STRICT="ozon,kaspi").PLATFORM_BARCODE_STRICT
     assert {"ozon"} == Settings(PLATFORM_BARCODE_STRICT='["ozon"]').PLATFORM_BARCODE_STRICT
     assert set() == Settings(PLATFORM_BARCODE_STRICT="").PLATFORM_BARCODE_STRICT
+
+
+# ---------------------------------------------------------------------------
+# R56 (аудит 08.12): товары без id (анонимное публичное превью)
+# ---------------------------------------------------------------------------
+
+
+def test_validate_products_anon_ids_not_merged():
+    """Регрессия R56: у товаров анонимного превью нет id — их issues
+    не должны склеиваться в ключ "None" и размножаться на весь батч.
+
+    Сценарий публичного превью: 3 товара из файла, битый EAN только у
+    одного → BARCODE_CHECKSUM ровно у одного, with_warnings == 1.
+    """
+    from services.export_validator import validate_products
+
+    anon_products = [
+        {"sku": "PUB-0", "name": "Нормальный товар", "barcode": "4640012345674", "category": "Одежда"},
+        {"sku": "PUB-1", "name": "Товар с битым EAN", "barcode": "4640012345675", "category": "Обувь"},
+        {"sku": "PUB-2", "name": "Ещё нормальный", "barcode": "4640012345674", "category": "Электроника"},
+    ]
+    res = validate_products(anon_products, "ozon")
+
+    checksum_rows = [
+        b for b in res["issues"] if any(i.get("code") == "BARCODE_CHECKSUM" for i in b["issues"])
+    ]
+    assert len(checksum_rows) == 1, (
+        "битый EAN — проблема ровно одного товара, не всего батча "
+        f"(получили {len(checksum_rows)})"
+    )
+    assert checksum_rows[0]["name"] == "Товар с битым EAN"
+    # Дубль 4640012345674 у PUB-0/PUB-2: BARCODE_DUPLICATE у второго
+    dup_rows = [
+        b for b in res["issues"] if any(i.get("code") == "BARCODE_DUPLICATE" for i in b["issues"])
+    ]
+    assert len(dup_rows) == 1 and dup_rows[0]["name"] == "Ещё нормальный"
+
+
+def test_validate_products_mixed_ids_stable():
+    """Смешанный батч: товары с id и без — атрибуция не путается."""
+    from services.export_validator import validate_products
+
+    products = [
+        {"id": 41, "name": "С id, нормальный", "barcode": "4640012345674", "category": "Одежда"},
+        {"name": "Без id, битый EAN", "barcode": "4640012345675", "category": "Обувь"},
+        {"id": 43, "name": "С id, тоже нормальный", "barcode": "4640012345674", "category": "Обувь"},
+    ]
+    res = validate_products(products, "ozon")
+    checksum_rows = [
+        b for b in res["issues"] if any(i.get("code") == "BARCODE_CHECKSUM" for i in b["issues"])
+    ]
+    assert len(checksum_rows) == 1
+    assert checksum_rows[0]["product_id"] is None  # битый EAN — у без-id товара

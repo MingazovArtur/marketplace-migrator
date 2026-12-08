@@ -52,6 +52,7 @@ from database.models import KaspiCatalogItem, Product
 from parsers.tables import open_safe_workbook
 from services import barcode as barcode_service
 from services import export_quota
+from services.xlsx_safe import safe_append
 
 logger = logging.getLogger(__name__)
 
@@ -662,7 +663,9 @@ def build_pricelist_xlsx(rows: list[dict], warehouses: list[dict]) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "Прайс-лист"
-    ws.append(list(EXCEL_COLUMNS))
+    # R56 (аудит 08.12): safe_append — model/brand из чужого каталога,
+    # formula-injection гвардится (как во всех writer'ах выгрузок)
+    safe_append(ws, list(EXCEL_COLUMNS))
     for row in rows:
         pp_cells = []
         for i in range(MAX_EXCEL_WAREHOUSES):
@@ -671,7 +674,8 @@ def build_pricelist_xlsx(rows: list[dict], warehouses: list[dict]) -> bytes:
             else:
                 pp_cells.append(None)  # лишние склады — пустыми (§5.1)
         preorder = row.get("preorder")
-        ws.append(
+        safe_append(
+            ws,
             [
                 row["sku"],
                 row["model"],
@@ -679,7 +683,7 @@ def build_pricelist_xlsx(rows: list[dict], warehouses: list[dict]) -> bytes:
                 row["price"],
                 *pp_cells,
                 preorder if preorder else None,  # пусто = без предзаказа
-            ]
+            ],
         )
     buf = BytesIO()
     wb.save(buf)
@@ -801,7 +805,7 @@ def build_searchkeys_xlsx(products: list[Product]) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "Поисковые запросы"
-    ws.append(["SKU", "Поисковый запрос"])
+    safe_append(ws, ["SKU", "Поисковый запрос"])
     count = 0
     for p in products:
         sku = validate_sku(p.sku)
@@ -811,7 +815,7 @@ def build_searchkeys_xlsx(products: list[Product]) -> bytes:
         query = " ".join(x.strip() for x in parts if x and x.strip())
         if not query:
             continue
-        ws.append([sku["value"], query[:512]])
+        safe_append(ws, [sku["value"], query[:512]])
         count += 1
         if count >= MAX_SEARCHKEYS_ROWS:
             break

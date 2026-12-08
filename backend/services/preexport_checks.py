@@ -210,7 +210,10 @@ def check_barcodes(products: list[dict], platform: str) -> dict[int, list[dict]]
             )
 
         if barcode in seen:
-            # Дубль внутри батча: проблема у обоих — площадка отвергнет файл
+            # Дубль внутри батча: предупреждение получает ПОСЛЕДУЮЩИЙ товар
+            # с этим кодом (первый остаётся «чистым» — поведение зафиксировано
+            # тестом test_duplicate_barcodes_within_batch); в message —
+            # ссылка на первый товар с этим штрихкодом
             issues.setdefault(pid, []).append(
                 {
                     "field": "barcode",

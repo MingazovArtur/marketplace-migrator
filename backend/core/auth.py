@@ -41,15 +41,21 @@ ACCESS_COOKIE = "access_token"
 CSRF_COOKIE = "csrf_token"
 CSRF_HEADER = "X-CSRF-Token"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+# Стоимость bcrypt (R56): закреплена явно, дефолт библиотеки не предполагается
+BCRYPT_ROUNDS = 12
 
 
 def get_password_hash(password: str) -> str:
-    """Хэширует пароль с использованием bcrypt (с безопасным обрезанием до 72 байт)"""
+    """Хэширует пароль с использованием bcrypt (с безопасным обрезанием до 72 байт).
+
+    R56 (аудит 08.12): rounds закреплён явно (12) — иначе смена библиотечного
+    дефолта в будущей версии bcrypt молча меняла бы стоимость хэширования.
+    """
     pwd_bytes = password.encode("utf-8")
     if len(pwd_bytes) > 72:
         pwd_bytes = pwd_bytes[:72]
 
-    salt = bcrypt.gensalt()
+    salt = bcrypt.gensalt(rounds=BCRYPT_ROUNDS)
     hashed = bcrypt.hashpw(pwd_bytes, salt)
     return hashed.decode("utf-8")
 
@@ -103,12 +109,20 @@ def get_jwt_payload_cached(request: Request, token: str | None = None) -> dict |
     Кэш ключуется строкой токена: get_current_user может взять токен
     не из Authorization (httpOnly-cookie) — тогда кэш просто не совпадёт
     и токен декодируется штатно.
+
+    R56 (аудит 08.12): при token=None теперь проверяется и httpOnly-cookie
+    access_token. Раньше cookie-сессии (весь браузерный контур) не
+    идентифицировались: rate-limiter считал их по IP (офис за NAT — один
+    бакет), а бан user:{id} из админки на них не действовал.
     """
     if token is None:
         auth_header = request.headers.get("authorization")
-        if not (auth_header and auth_header.startswith("Bearer ")):
-            return None
-        token = auth_header.split(" ", 1)[1]
+        if auth_header and auth_header.startswith("Bearer "):
+            token = auth_header.split(" ", 1)[1]
+        else:
+            token = request.cookies.get(ACCESS_COOKIE)
+            if not token:
+                return None
     cached_payload = getattr(request.state, "jwt_payload", None)
     if cached_payload is not None and getattr(request.state, "jwt_token", None) == token:
         return cached_payload

@@ -165,21 +165,20 @@ async def ban_check_middleware(request: Request, call_next):
         logger.warning(f"ban_check: не удалось проверить бан IP {ip}: {e}")
 
     try:
-        auth_header = request.headers.get("authorization")
-        if auth_header and auth_header.startswith("Bearer "):
-            token = auth_header.split(" ", 1)[1]
-            # R-35: payload кэшируется в request.state — rate-limiter и
-            # get_current_user ниже по конвейеру не декодируют токен заново
-            from core.auth import get_jwt_payload_cached
+        # R56 (аудит 08.12): Bearer ИЛИ httpOnly-cookie — раньше бан
+        # user:{id} действовал только на Bearer-контур, cookie-сессии
+        # того же аккаунта его обходили. get_jwt_payload_cached сам
+        # берёт токен из Authorization, затем из куки (кэш — R-35).
+        from core.auth import get_jwt_payload_cached
 
-            payload = get_jwt_payload_cached(request, token)
-            if payload and "sub" in payload:
-                user_id = str(payload["sub"])
-                if await asyncio.to_thread(is_banned, f"user:{user_id}"):
-                    return JSONResponse(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        content={"detail": "Ваш аккаунт временно заблокирован"},
-                    )
+        payload = get_jwt_payload_cached(request)
+        if payload and "sub" in payload:
+            user_id = str(payload["sub"])
+            if await asyncio.to_thread(is_banned, f"user:{user_id}"):
+                return JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={"detail": "Ваш аккаунт временно заблокирован"},
+                )
     except Exception as e:
         # decode_token невалидный токен не бросает — сюда попадаем по факту
         # только при недоступности Redis

@@ -12,6 +12,7 @@ from services.xlsx_generator.aliexpress._layout import (
     HEADER_ROW,
     HINT_ROW,
 )
+from services.xlsx_safe import is_formula_like
 
 
 def _column_index(header: str, sku_start: int) -> int:
@@ -58,7 +59,11 @@ def _fit_header_heights(ws) -> None:
 def _write_cell(ws, row: int, col: int, value) -> None:
     if value in (None, ""):
         return
+    # R56 (аудит 08.12): safe_cell — значения из чужих фидов не должны
+    # уходить живыми формулами («=HYPERLINK…», DDE)
     cell = ws.cell(row=row, column=col, value=value)
+    if is_formula_like(value):
+        cell.data_type = "s"
     cell.font = DATA_FONT
 
 

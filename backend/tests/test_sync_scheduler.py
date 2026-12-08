@@ -167,7 +167,9 @@ class TestSyncTick:
         assert notify and "/api/sync/artifact/" in notify[0]["text"]
         # полный каталог: наш товар + карточки снапшота
         token = notify[0]["text"].split("/api/sync/artifact/")[1].split()[0]
-        path = sync_scheduler.resolve_artifact(token)
+        owner_id, path = sync_scheduler.resolve_artifact(token)
+        # R56: ссылка привязана к аккаунту (user_id|path), файл на месте
+        assert owner_id is not None
         assert path and path.endswith(".xml")
         with open(path, encoding="utf-8") as fh:
             content = fh.read()

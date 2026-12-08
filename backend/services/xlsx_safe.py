@@ -45,3 +45,23 @@ def safe_cell(ws: Worksheet, row: int, column: int, value, font=None):
     if font is not None:
         cell.font = font
     return cell
+
+
+def safe_append(ws: Worksheet, row_values) -> int:
+    """ws.append() с нейтрализацией formula-injection (R56, аудит 08.12).
+
+    Аудит нашёл 4 контура, писавших пользовательские строки через
+    ws.append() мимо safe_cell (xlsx_io._fill → все синхронные выгрузки
+    и отчёт миграции, Kaspi-прайслист и searchkeys): ws.append, как и
+    ws.cell, помечает строку с «=» живой формулой. Здесь — тот же фикс:
+    после вставки строки formula-like значения принудительно становятся
+    текстом (data_type='s'), содержимое не меняется.
+
+    Возвращает номер вставленной строки.
+    """
+    ws.append(row_values)
+    row_idx = ws.max_row
+    for cell in ws[row_idx]:
+        if is_formula_like(cell.value):
+            cell.data_type = "s"
+    return row_idx

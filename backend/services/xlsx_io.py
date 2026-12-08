@@ -10,6 +10,8 @@
 
 from openpyxl import Workbook
 
+from services.xlsx_safe import safe_append
+
 
 def _columns_of(rows: list[dict]) -> list:
     """Колонки в порядке первого появления (как pd.DataFrame(rows))."""
@@ -22,10 +24,13 @@ def _columns_of(rows: list[dict]) -> list:
 
 
 def _fill(ws, rows: list[dict], columns: list | None):
+    # R56 (аудит 08.12): значения приходят из чужих фидов/файлов — через
+    # safe_append (formula-injection: «=HYPERLINK…» не должен уходить
+    # живой формулой). Шапка тоже гвардим: ключи строк — пользовательские.
     cols = columns if columns is not None else _columns_of(rows)
-    ws.append(list(cols))
+    safe_append(ws, list(cols))
     for row in rows:
-        ws.append([row.get(c) for c in cols])
+        safe_append(ws, [row.get(c) for c in cols])
     return ws
 
 

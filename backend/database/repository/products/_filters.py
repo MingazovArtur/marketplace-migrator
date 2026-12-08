@@ -2,6 +2,7 @@
 и асинхронного (Select) контуров — владелец/админ, поиск, статус, источник."""
 
 from database.models import Product
+from services.bulk_ops import escape_like
 
 
 class _FiltersMixin:
@@ -12,11 +13,13 @@ class _FiltersMixin:
         if not is_admin and user_id is not None:
             query = query.filter(Product.user_id == user_id)
         if search:
-            query = query.filter(Product.name.ilike(f"%{search}%"))
+            # R56: % и _ из ввода экранируются (как в categories_suggest),
+            # иначе «%%%» = пустой фильтр + лишняя нагрузка на БД
+            query = query.filter(Product.name.ilike(f"%{escape_like(search)}%"))
         if status:
             query = query.filter(Product.status == status)
         if source:
-            query = query.filter(Product.source.ilike(f"%{source}%"))
+            query = query.filter(Product.source.ilike(f"%{escape_like(source)}%"))
         return query
 
     @staticmethod
@@ -24,9 +27,9 @@ class _FiltersMixin:
         if not is_admin and user_id is not None:
             stmt = stmt.where(Product.user_id == user_id)
         if search:
-            stmt = stmt.where(Product.name.ilike(f"%{search}%"))
+            stmt = stmt.where(Product.name.ilike(f"%{escape_like(search)}%"))
         if status:
             stmt = stmt.where(Product.status == status)
         if source:
-            stmt = stmt.where(Product.source.ilike(f"%{source}%"))
+            stmt = stmt.where(Product.source.ilike(f"%{escape_like(source)}%"))
         return stmt

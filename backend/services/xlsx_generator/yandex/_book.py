@@ -20,6 +20,7 @@ from services.xlsx_generator.columns import (
     YM_HINT_FILL,
 )
 from services.xlsx_generator.common import _norm, _unique_articles
+from services.xlsx_safe import is_formula_like
 from services.xlsx_generator.yandex._instruction import _populate_yandex_instruction_sheet
 from services.xlsx_generator.yandex._values import _yandex_cell_value
 
@@ -89,6 +90,10 @@ def build_yandex_workbook(products: list, spec: dict | None = None) -> Workbook:
             val = _yandex_cell_value(product, key, attr_map)
             if val not in (None, ""):
                 cell.value = val
+                # R56 (аудит 08.12): значения из чужих фидов — гвардим
+                # formula-injection (та же защита, что safe_cell)
+                if is_formula_like(val):
+                    cell.data_type = "s"
 
     wb.active = ws
     return wb

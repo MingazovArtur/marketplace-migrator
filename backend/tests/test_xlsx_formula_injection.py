@@ -115,6 +115,70 @@ class TestGeneratorsGuard:
         wb.save(buf)
         _assert_no_formulas(buf.getvalue(), "megamarket")
 
+    def test_yandex_workbook(self):
+        """R56: резервный билдер Яндекса писал cell.value без гварда."""
+        from services.xlsx_generator.yandex import build_yandex_workbook
+
+        wb = build_yandex_workbook([PRODUCT], spec=None)
+        buf = io.BytesIO()
+        wb.save(buf)
+        _assert_no_formulas(buf.getvalue(), "yandex")
+
+    def test_aliexpress_workbook(self):
+        """R56: билдер AliExpress писал значения и произвольные
+        характеристики пользователя (_write_cell) без гварда."""
+        from services.xlsx_generator.aliexpress import build_aliexpress_workbook
+
+        wb = build_aliexpress_workbook([PRODUCT], spec=None)
+        buf = io.BytesIO()
+        wb.save(buf)
+        _assert_no_formulas(buf.getvalue(), "aliexpress")
+
+    def test_rows_workbook(self):
+        """R56: xlsx_io._fill (все синхронные выгрузки + отчёт миграции)
+        писал значения через ws.append без гварда."""
+        from services.xlsx_io import rows_workbook
+
+        wb = rows_workbook(
+            [
+                {"Название товара": INJECTION_NAME, "Бренд": "+cmd|' /C calc'!A0", "Цена": 990},
+                {"Название товара": "@SUM(1:1)", "Бренд": "Нормальный", "Цена": 100},
+            ],
+            "Отчет миграции",
+        )
+        buf = io.BytesIO()
+        wb.save(buf)
+        _assert_no_formulas(buf.getvalue(), "xlsx_io.rows_workbook")
+
+    def test_kaspi_pricelist_xlsx(self):
+        """R56: Kaspi-прайслист (model/brand из чужого каталога) — без формул."""
+        from services.kaspi_file_lane import build_pricelist_xlsx
+
+        data = build_pricelist_xlsx(
+            [
+                {
+                    "sku": "SKU-INJ",
+                    "model": INJECTION_NAME,
+                    "brand": "+cmd|' /C calc'!A0",
+                    "price": 990,
+                }
+            ],
+            warehouses=[],
+        )
+        _assert_no_formulas(data, "kaspi pricelist")
+
+    def test_kaspi_searchkeys_xlsx(self):
+        """R56: Kaspi searchkeys (запрос из имени/бренда/категории) — без формул."""
+        from database.models import Product
+        from services.kaspi_file_lane import build_searchkeys_xlsx
+
+        # только name: без бренда/категории запрос == name (точное
+        # совпадение с пейлоадом для семантической проверки);
+        # sku — без дефиса (Kaspi: только цифры и латиница)
+        p = Product(sku="SKUINJ1", name=INJECTION_NAME)
+        data = build_searchkeys_xlsx([p])
+        _assert_no_formulas(data, "kaspi searchkeys")
+
 
 class TestTemplateFillerGuard:
     @pytest.fixture

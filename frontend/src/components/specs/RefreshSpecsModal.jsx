@@ -179,7 +179,8 @@ const RefreshSpecsModal = ({ platform, loading, message, progress, onClose, onSu
         </label>
         <input
           className="form-input"
-          type="text"
+          type="password"
+          autoComplete="off"
           value={apiKey}
           onChange={(e) => handleApiKeyChange(e.target.value)}
           placeholder={

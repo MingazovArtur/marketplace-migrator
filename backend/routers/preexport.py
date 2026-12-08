@@ -97,7 +97,9 @@ async def run_checks(
     ]
 
     cert_rows = (
-        (await db.execute(select(ProductCertDoc).where(ProductCertDoc.product_id.in_(product_ids))))
+        (await db.execute(
+            select(ProductCertDoc).where(ProductCertDoc.product_id.in_([p.id for p in products]))
+        ))
         .scalars()
         .all()
     )

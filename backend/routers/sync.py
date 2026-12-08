@@ -190,12 +190,16 @@ def download_artifact(
     """
     from pathlib import Path
 
-    path = sync_scheduler.resolve_artifact(link_token)
+    owner_id, path = sync_scheduler.resolve_artifact(link_token)
     if not path:
         raise HTTPException(
             status_code=410,
             detail="Ссылка истекла (живёт 7 дней) — дождитесь следующего тика или соберите прайс-лист вручную",
         )
+    # R56 (аудит 08.12): ссылка привязана к аккаунту (user_id|path в Redis).
+    # owner_id=None — легаси-запись до деплоя, разрешаем до истечения TTL.
+    if owner_id is not None and owner_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Ссылка не найдена")
     file = Path(path)
     if not file.is_file():
         raise HTTPException(status_code=410, detail="Файл удалён — соберите прайс-лист заново")

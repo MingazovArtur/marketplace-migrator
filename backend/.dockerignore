@@ -1,0 +1,27 @@
+# R56 (аудит 08.12): build context без локальных артефактов.
+# Раньше `COPY . .` запекало в образ всё, что лежит рядом с кодом на
+# машине сборки: migrator.db (SQLite с пользователями), photos/, корневые
+# xlsx-файлы, .env с секретами.
+#
+# ВАЖНО: backend/data/*.json и backend/static/samples/*.xlsx НЕЛЬЗЯ
+# исключать — это рантайм-справочники (категории площадок) и публичные
+# сэмплы; поэтому xlsx исключаются только в корне контекста (/*.xlsx).
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.db
+*.sqlite3
+photos/
+media/
+xlsx/
+/*.xlsx
+/*.xls
+/*.csv
+/tests/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.env
+.env.*

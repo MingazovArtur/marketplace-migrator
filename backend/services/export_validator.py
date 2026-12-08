@@ -304,14 +304,30 @@ def validate_products(products: list[dict], platform: str) -> dict:
     """
     from services import preexport_checks
 
-    preexport = preexport_checks.run(products, platform)
+    # R56 (аудит 08.12): товары без id (анонимное публичное превью —
+    # собираются из файла, public_preview.py) получают синтетический ключ
+    # anon-N — как в constructor.validate_cards. Иначе pid=None у всех
+    # товаров склеивал их issues в один ключ "None", и preexport-проверки
+    # РАЗМНОЖАЛИСЬ на каждый товар (битый EAN одного товара показывался
+    # у всего батча, with_warnings считал все товары).
+    keyed_products = []
+    product_keys: list[str] = []
+    for i, p in enumerate(products):
+        if p.get("id") is not None:
+            keyed_products.append(p)
+            product_keys.append(str(p["id"]))
+        else:
+            keyed_products.append(dict(p, id=f"anon-{i}"))
+            product_keys.append(f"anon-{i}")
+
+    preexport = preexport_checks.run(keyed_products, platform)
 
     issues_by_product = []
     ready = with_warnings = with_errors = 0
 
-    for p in products:
+    for p, preexport_key in zip(products, product_keys):
         issues = validate_product(p, platform) + preexport["issues_by_product"].get(
-            str(p.get("id")), []
+            preexport_key, []
         )
         levels = {i["level"] for i in issues}
         if "error" in levels:

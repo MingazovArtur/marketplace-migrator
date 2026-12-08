@@ -46,6 +46,12 @@ class YandexSellerConnector:
 
     def __init__(self, business_id: str, api_token: str):
         self.business_id = str(business_id or "").strip()
+        # R56 (аудит 08.12): business_id интерполируется в URL-путь —
+        # пропускаем только цифры, чтобы «../» не увёл на произвольный
+        # путь того же API (хост фиксированный, эффект ничтожен —
+        # но граница стоит копейки)
+        if not self.business_id.isdigit():
+            raise ValueError("business_id должен быть числом (id кабинета Яндекс Маркета)")
         self.api_token = api_token.strip()
         self.headers = _build_ym_headers(self.api_token)
 

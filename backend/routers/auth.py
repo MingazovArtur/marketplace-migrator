@@ -35,6 +35,14 @@ from models.schemas import Token, UserCreate, UserLogin, UserResponse
 from services.demo_data import DEMO_USERNAME, ensure_demo_user, reset_demo_if_stale
 from services.email_service import send_verification_email
 
+# R56 (аудит 08.12): timing-эквализация логина. Без этого bcrypt.checkpw
+# вызывался только для существующего пользователя: время ответа выдавало
+# наличие аккаунта (текст ошибки одинаковый, латентность — разная).
+# Для несуществующего — проверяем пароль против фиктивного хэша той же
+# стоимости: время сравнимо, оракул закрыт. Хэш считается один раз при
+# импорте (~100 мс), пароль «известен» только модулю — подойти никому не может.
+_DUMMY_BCRYPT_HASH = get_password_hash("timing-equalizer-not-a-real-account")
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
 security = HTTPBearer()
@@ -232,7 +240,9 @@ def login(payload: UserLogin, request: Request):
 
         _assert_not_locked(payload.username)
 
-        if not user or not verify_password(payload.password, user.hashed_password):
+        if not user or not verify_password(
+            payload.password, user.hashed_password if user else _DUMMY_BCRYPT_HASH
+        ):
             # R54: причина отказа — ТОЛЬКО в серверный лог (клиент получает
             # общий «Неверный логин или пароль» — без oracle на существование
             # аккаунта). При разборе инцидентов «не могу войти» этой записи
