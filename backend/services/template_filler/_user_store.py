@@ -21,6 +21,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+from core.config import settings
 from core.exceptions import AppException
 from services.template_filler._common import UNIVERSAL_NAMES, _slug
 
@@ -188,6 +189,73 @@ def list_user_templates(user_id: int) -> list[dict]:
     return sorted(res, key=lambda x: (x.get("platform") or "ozon", x.get("category_name") or ""))
 
 
+# ==================== R59 (M1): квота личных шаблонов ====================
+
+
+def template_usage(user_id: int) -> dict:
+    """Использование квоты: {count, bytes} по index.json + размерам файлов.
+
+    Записи индекса без файла не учитываются — тот же критерий, что в
+    list_user_templates: «мёртвая» запись (файл стёрт вручную) не должна
+    съедать квоту и блокировать новые загрузки.
+    """
+    d = _dir_for(user_id)
+    count = 0
+    total = 0
+    for meta in _load_index(user_id).values():
+        p = d / meta["file"]
+        try:
+            if p.exists():
+                count += 1
+                total += p.stat().st_size
+        except OSError:
+            continue
+    return {"count": count, "bytes": total}
+
+
+def assert_user_template_quota(user_id: int, incoming_bytes: int) -> dict:
+    """Квота личных шаблонов ДО записи файла (находка M1 ревью 21.12).
+
+    Rate-limit 10/мин ограничивает скорость загрузок, но не накопление:
+    без квоты аккаунт мог забить диск сотнями файлов по 15 МБ. Лимиты —
+    settings.MAX_USER_TEMPLATES (шт.) и MAX_USER_TEMPLATES_BYTES (байты);
+    проверка по index.json + фактическим размерам, превышение → 400
+    TEMPLATE_QUOTA_EXCEEDED с деталями {count, bytes, limit}.
+
+    Возвращает снапшот использования (нужен логам/тестам).
+    """
+    usage = template_usage(user_id)
+    count_limit = max(0, int(settings.MAX_USER_TEMPLATES))
+    bytes_limit = max(0, int(settings.MAX_USER_TEMPLATES_BYTES))
+    incoming = max(0, int(incoming_bytes))
+    count_after = usage["count"] + 1
+    bytes_after = usage["bytes"] + incoming
+
+    if count_after > count_limit or bytes_after > bytes_limit:
+        if count_after > count_limit:
+            reason = f"по количеству: {usage['count']} из {count_limit} шаблонов уже загружено"
+        else:
+            reason = (
+                f"по объёму: {usage['bytes']} из {bytes_limit} байт занято, "
+                f"новый файл — {incoming} байт"
+            )
+        raise AppException(
+            message=(
+                f"Лимит личных шаблонов исчерпан ({reason}). "
+                "Удалите старый шаблон и повторите загрузку."
+            ),
+            status_code=400,
+            error_code="TEMPLATE_QUOTA_EXCEEDED",
+            details={
+                "count": usage["count"],
+                "bytes": usage["bytes"],
+                "incoming_bytes": incoming,
+                "limit": {"count": count_limit, "bytes": bytes_limit},
+            },
+        )
+    return usage
+
+
 def read_user_template_bytes(
     user_id: int, category_name: str, platform: str = "ozon"
 ) -> bytes | None:
@@ -206,6 +274,11 @@ def save_user_template(
     platform: str = "ozon",
     content_hash: str | None = None,
 ) -> dict:
+    # R59 (M1): авторитетная проверка квоты — до записи файла. Роутер
+    # проверяет раньше (fail-fast до дорогой канонизации дедупа), здесь —
+    # последняя линия для любого другого вызывающего (тесты, будущие роуты).
+    assert_user_template_quota(user_id, len(data))
+
     d = _dir_for(user_id)
     d.mkdir(parents=True, exist_ok=True)
     pl = (platform or "ozon").lower().strip()

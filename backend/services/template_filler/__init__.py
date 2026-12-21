@@ -54,6 +54,7 @@ from services.template_filler._storage import (
     validate_template_bytes,
 )
 from services.template_filler._user_store import (
+    assert_user_template_quota,
     delete_user_template,
     get_user_template_meta,
     has_user_template,
@@ -61,6 +62,7 @@ from services.template_filler._user_store import (
     read_user_template_bytes,
     read_user_template_file,
     save_user_template,
+    template_usage,
     user_template_path,
 )
 from services.template_filler._values import (
@@ -82,6 +84,7 @@ __all__ = [
     "delete_official_template",
     "validate_template_bytes",
     # R58: личные шаблоны пользователей
+    "assert_user_template_quota",
     "delete_user_template",
     "get_user_template_meta",
     "has_user_template",
@@ -89,6 +92,7 @@ __all__ = [
     "read_user_template_bytes",
     "read_user_template_file",
     "save_user_template",
+    "template_usage",
     "user_template_path",
     # R58: дедупликация загрузок (по наполнению и названию)
     "content_fingerprint",

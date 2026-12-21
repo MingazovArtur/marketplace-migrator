@@ -253,6 +253,11 @@ async def upload_my_template(
     if len(data) > 15 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Файл больше 15 МБ")
 
+    # R59 (M1 ревью 21.12): квота личных шаблонов — ДО записи файла и до
+    # дорогой канонизации наполнения (дедуп читает все свои файлы): аккаунт
+    # на пределе не должен тратить CPU на заведомо отклоняемую загрузку.
+    template_filler.assert_user_template_quota(current_user.id, len(data))
+
     problem = template_filler.validate_template_bytes(data, platform=pl)
     if problem:
         raise HTTPException(status_code=400, detail=f"Это не валидный шаблон {pl}: {problem}")

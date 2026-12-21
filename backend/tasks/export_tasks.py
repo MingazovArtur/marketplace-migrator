@@ -2,9 +2,11 @@
 
 import logging
 import time
+import uuid
 from pathlib import Path
 
 from celery_app import celery_app
+from services import export_jobs
 from services.xlsx_generator import generate_export
 
 logger = logging.getLogger(__name__)
@@ -70,7 +72,33 @@ def generate_xlsx_export_task(
     карточками конструктора: роут считает по ORM-признаку Product.constructor
     и передаёт сюда, чтобы после успешной генерации замкнуть воронку
     событием constructor_export (в product_dicts признака нет).
+
+    R59 (N1 ревью 21.12): идемпотентность redelivery. Celery с
+    task_acks_late (+ reject_on_worker_lost) доставляет задачу повторно
+    после падения воркера — повторный прогон не должен плодить файлы и
+    события. Джоба claim'ится CAS-ом pending → running (services/
+    export_jobs.py): вторая доставка того же task_id видит не-pending и
+    завершается no-op, не вызывая генератор.
     """
+    # В eager-режиме и при прямом вызове request.id может быть None —
+    # генерируем уникальный id, чтобы каждая такая «доставка» была своей
+    # джобой (ложных no-op быть не должно).
+    job_id = self.request.id or f"direct-{uuid.uuid4().hex}"
+
+    if not export_jobs.claim_job(job_id, user_id, platform):
+        job_status = export_jobs.get_job_status(job_id)
+        logger.warning(
+            f"♻️ Повторная доставка export-задачи {job_id}: джоба уже в статусе "
+            f"{job_status!r} — no-op (R59, redelivery idempotency)"
+        )
+        return {
+            "status": "skipped",
+            "reason": "job_already_claimed",
+            "job_status": job_status,
+            "platform": platform,
+            "user_id": user_id,
+        }
+
     t0 = time.perf_counter()
     total = len(products)
     logger.info(
@@ -94,7 +122,7 @@ def generate_xlsx_export_task(
         data, filename = generate_export(products, specs_by_category, platform, user_id=user_id)
 
         # Сохранение файла на общий том /app/media/exports
-        file_path = _ensure_exports_dir() / f"{self.request.id}_{filename}"
+        file_path = _ensure_exports_dir() / f"{job_id}_{filename}"
         with open(file_path, "wb") as f:
             f.write(data)
 
@@ -111,11 +139,28 @@ def generate_xlsx_export_task(
         # R30 (С-7): заодно подметаем просроченные файлы (ленивая чистка без beat)
         _cleanup_old_exports()
 
+        # R59: ретеншн реестра джоб — та же ленивая чистка (строки старше 30
+        # дней). Ошибка чистки не роняет экспорт.
+        try:
+            export_jobs.purge_old_jobs()
+        except Exception as e:  # noqa: BLE001 — реестр вспомогательный
+            logger.warning(f"export_jobs purge failed: {e}")
+
+        # R59: закрываем джобу до побочных эффектов — событие воронки
+        # эмитится только на выигранном переходе running → done (ровно
+        # один раз на task_id, даже при теоретическом повторном прогоне).
+        finished = export_jobs.finish_job(job_id, export_jobs.STATUS_DONE)
+        if not finished:
+            logger.warning(
+                f"export_jobs: джоба {job_id} уже не в running — событие воронки "
+                "не эмитится (защита от дублей)"
+            )
+
         # Коммит 16.1: в выгрузке есть карточки конструктора — событие воронки
         # «собрал → выгрузил» (fire-and-forget: метрика не роняет готовый файл).
         # Фикс ревью: user_id передаётся явно — раньше async-события теряли
         # атрибуцию (user_id=NULL), несимметрично sync-пути выгрузки.
-        if constructor_cards:
+        if constructor_cards and finished:
             try:
                 from services import funnel
 
@@ -145,5 +190,12 @@ def generate_xlsx_export_task(
             "user_id": user_id,
         }
     except Exception as e:
+        # R59: закрываем джобу failed (best effort — исходное исключение
+        # важнее статуса реестра; ределивери увидит failed и не повторит
+        # побочные эффекты, а пользователь сможет запросить выгрузку заново)
+        try:
+            export_jobs.finish_job(job_id, export_jobs.STATUS_FAILED)
+        except Exception as close_err:  # noqa: BLE001
+            logger.warning(f"export_jobs: не удалось закрыть джобу {job_id}: {close_err}")
         logger.error(f"❌ Ошибка генерации XLSX в Celery: {e}", exc_info=True)
         raise e

@@ -517,6 +517,42 @@ class ExportQuotaItem(Base):
     created_at = Column(DateTime, default=utcnow, index=True)
 
 
+class ExportJob(Base):
+    """Реестр фоновых XLSX-экспортов: CAS-статусы для redelivery (R59).
+
+    R58 включил task_acks_late + task_reject_on_worker_lost глобально
+    (at-least-once): упавший воркер больше не теряет задачу — брокер
+    доставляет её повторно. Без реестра повторная доставка выполняла бы
+    генерацию заново: файл перезаписывался бы (имя = task_id), но событие
+    воронки и списание квоты шли бы повторно. Джоба claim'ится одним
+    UPDATE ... WHERE status='pending' (pending → running); вторая доставка
+    того же task_id видит running/done и завершается no-op. Строку
+    создаёт роутер (pending) до apply_async; прямой вызов задачи
+    (тесты, резервный контур) создаёт её сам в claim.
+
+    Ретеншн: purge_old_jobs удаляет строки старше EXPORT_JOBS_RETENTION_DAYS
+    (30 дн.) — статус уже не важен, джобы старше месяца мертвы в любом
+    случае (файлы экспортов живут 24 ч).
+    """
+
+    __tablename__ = "export_jobs"
+    __table_args__ = (
+        Index("ix_export_jobs_user_created", "user_id", "created_at"),
+        Index("ix_export_jobs_status_created", "status", "created_at"),
+    )
+
+    # id = Celery task_id (тот же при повторной доставке)
+    id = Column(String(64), primary_key=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    platform = Column(String(32), nullable=False)
+    # pending | running | done | failed
+    status = Column(String(16), nullable=False, default="pending", server_default="pending")
+    created_at = Column(DateTime, default=utcnow, index=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class KaspiCatalogItem(Base):
     """Снапшот каталога продавца на Kaspi (Коммит 11, файловая полоса).
 

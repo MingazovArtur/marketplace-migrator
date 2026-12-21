@@ -37,7 +37,7 @@ from routers.export._support import (
     safe_disposition,
 )
 from routers.export._xlsx_dispatch import run_xlsx_via_celery_or_thread
-from services import export_quota
+from services import export_jobs, export_quota
 from services import funnel as funnel_service
 from tasks import generate_xlsx_export_task, get_progress
 
@@ -206,6 +206,13 @@ async def start_async_xlsx_export(
     )
     # IDOR-защита (В-2): привязываем task_id к владельцу
     register_export_task_owner(task.id, current_user.id)
+    # R59 (N1 ревью 21.12): строка реестра джоб — до того, как воркер
+    # выполнит задачу, статус виден в БД (а не только в result backend).
+    # Ошибка реестра не роняет запрос: claim в задаче создаст строку сам.
+    try:
+        export_jobs.create_job(task.id, current_user.id, platform)
+    except Exception as e:  # noqa: BLE001 — реестр вспомогательный
+        logger.warning(f"export_jobs: не удалось создать джобу {task.id}: {e}")
     return {
         "task_id": task.id,
         "status": "pending",

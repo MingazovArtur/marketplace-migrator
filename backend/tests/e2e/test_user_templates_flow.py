@@ -56,6 +56,7 @@ _ADMIN_KEYS = (
     ("yandex", "Одежда / Футболки (общий)"),
     ("yandex", "Универсальный (все категории)"),
     ("yandex", "R58 Общий (не универсальный)"),
+    ("yandex", "R59 Админ вне личной квоты"),
 )
 
 
@@ -329,3 +330,74 @@ def test_uzum_and_unknown_platform_rejected(client: TestClient, user_headers: di
 
     r = _upload_personal(client, user_headers, name="Что-то", platform="not-a-platform")
     assert r.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# R59 (M1): квота личных шаблонов
+# ---------------------------------------------------------------------------
+
+
+def test_personal_quota_count_cap_and_freeing(client: TestClient, user_headers: dict,
+                                               monkeypatch):
+    """Кап по количеству: 400 TEMPLATE_QUOTA_EXCEEDED с деталями; удаление
+    освобождает квоту."""
+    from core.config import settings
+
+    monkeypatch.setattr(settings, "MAX_USER_TEMPLATES", 1)
+    monkeypatch.setattr(settings, "MAX_USER_TEMPLATES_BYTES", 100 * 1024 * 1024)
+
+    r = _upload_personal(client, user_headers, name="Одежда / Футболки", content=_fresh_tpl("Q1"))
+    assert r.status_code == 200, r.text
+
+    r = _upload_personal(client, user_headers, name="Обувь / Кроссовки", content=_fresh_tpl("Q2"))
+    assert r.status_code == 400, r.text
+    body = r.json()
+    assert body["error"]["code"] == "TEMPLATE_QUOTA_EXCEEDED"
+    assert body["error"]["details"]["count"] == 1
+    assert body["error"]["details"]["limit"]["count"] == 1
+    assert "Удалите старый шаблон" in body["error"]["message"]
+
+    # Удаление освобождает квоту — та же загрузка проходит
+    r = client.delete(
+        "/api/export/my-templates",
+        params={"category_name": "Одежда / Футболки", "platform": "yandex"},
+        headers=user_headers,
+    )
+    assert r.status_code == 200
+    r = _upload_personal(client, user_headers, name="Обувь / Кроссовки", content=_fresh_tpl("Q2"))
+    assert r.status_code == 200, r.text
+
+
+def test_personal_quota_bytes_cap(client: TestClient, user_headers: dict, monkeypatch):
+    """Кап по суммарному объёму: второй файл сверх лимита — 400 с деталями."""
+    from core.config import settings
+
+    tpl = _fresh_tpl("BYTES")
+    # Лимит: первый файл проходит, второй — нет
+    monkeypatch.setattr(settings, "MAX_USER_TEMPLATES", 50)
+    monkeypatch.setattr(settings, "MAX_USER_TEMPLATES_BYTES", len(tpl) + 1024)
+
+    r = _upload_personal(client, user_headers, name="Одежда / Футболки", content=tpl)
+    assert r.status_code == 200, r.text
+
+    r = _upload_personal(client, user_headers, name="Обувь / Кроссовки", content=_fresh_tpl("B2"))
+    assert r.status_code == 400, r.text
+    details = r.json()["error"]["details"]
+    assert details["bytes"] > 0
+    assert details["limit"]["bytes"] == len(tpl) + 1024
+
+
+def test_admin_lane_not_limited_by_personal_quota(client: TestClient, user_headers: dict,
+                                                  admin_headers: dict, monkeypatch):
+    """Админская полоса общих эталонов личным капом не ограничена."""
+    from core.config import settings
+
+    monkeypatch.setattr(settings, "MAX_USER_TEMPLATES", 0)
+
+    r = _upload_personal(client, user_headers, name="Одежда / Футболки", content=_fresh_tpl("AQ"))
+    assert r.status_code == 400, r.text
+
+    r = _upload_admin(
+        client, admin_headers, name="R59 Админ вне личной квоты", content=_fresh_tpl("ADMQ")
+    )
+    assert r.status_code == 200, r.text
