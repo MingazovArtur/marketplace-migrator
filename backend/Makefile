@@ -45,3 +45,12 @@ format:
 # Локальный запуск API (нужны .env с БД/Redis)
 run:
 	uvicorn main:app --reload --host 0.0.0.0 --port 8000
+
+# R58 (бэклог аудита R56 §7): лок зависимостей.
+# requirements.in — исходник (редактируется руками), requirements.txt —
+# ГЕНЕРИРУЕТСЯ (полный граф, точные пины) и коммитится рядом. Команда
+# доступна и с pip-tools (pip-compile), и с uv — берётся та, что найдётся.
+lock:
+	@command -v uv >/dev/null 2>&1 \
+		&& uv pip compile --generate-hashes --strip-extras -o requirements.txt requirements.in \
+		|| pip-compile --generate-hashes --strip-extras -o requirements.txt requirements.in

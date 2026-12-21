@@ -44,6 +44,8 @@ _PROD_KWARGS = {
     "JWT_SECRET": "real-secret-token-hex-32-bytes",
     "DATABASE_URL": "postgresql+psycopg2://u:realpass@db:5432/x",
     "POSTGRES_PASSWORD": "realpass",
+    # R58 (Redis ACL): гейт прода требует пароль наравне с SECRET_KEY
+    "REDIS_PASSWORD": "redis-acl-password",
 }
 
 

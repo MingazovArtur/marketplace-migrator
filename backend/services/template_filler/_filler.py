@@ -3,8 +3,6 @@
 import io
 import logging
 
-from openpyxl import load_workbook
-
 from services.template_filler._common import _norm
 from services.template_filler._sheet_scan import (
     _detect_aliexpress_custom_attr_cols,
@@ -18,7 +16,7 @@ from services.template_filler._values import (
     _expand_products_for_platform,
     _row_values,
 )
-from services.xlsx_safe import safe_cell
+from services.xlsx_safe import open_safe_workbook, safe_cell
 
 logger = logging.getLogger(__name__)
 
@@ -28,20 +26,27 @@ def fill_official_template(
     products: list,
     spec: dict | None = None,
     platform: str = "ozon",
+    user_id: int | None = None,
 ) -> bytes:
     """
     Открывает эталонный файл площадки (Ozon / Яндекс Маркет / WB / Магнит /
     Мегамаркет / Холодильник.ру / AliExpress),
     удаляет демонстрационные строки-примеры и заполняет нашими товарами.
+
+    R58: user_id — чей экспорт. Личный шаблон пользователя приоритетнее
+    общего эталона (template_path с user_id). Без user_id — только общие
+    эталоны (обратная совместимость).
     """
     pl = (platform or "ozon").lower().strip()
-    path = template_path(category_name, platform=pl)
+    path = template_path(category_name, platform=pl, user_id=user_id)
     if not path:
         raise ValueError(
             f"Эталонный шаблон для площадки '{pl}' (категория '{category_name}') не загружен"
         )
 
-    wb = load_workbook(io.BytesIO(path.read_bytes()))
+    # R58: файл мог быть загружен ДО введения zip-проверок — контейнер
+    # перепроверяется при каждом открытии (аудит R56 §4.5)
+    wb = open_safe_workbook(path, read_only=False)
     ws = _find_data_sheet(wb)
 
     header_row = _find_header_row(ws) or (3 if pl == "aliexpress" else 2)

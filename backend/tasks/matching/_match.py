@@ -125,7 +125,9 @@ def _pick_target_category(product: dict, edited_category, target_platform: str, 
 
     # 6) Фолбэк для площадок с загруженным эталонным шаблоном (например, Яндекс Маркет)
     #    или площадок, где спеки в БД не загружены:
-    has_tpl = has_official_template(edited_category or existing or "", platform=target_platform)
+    has_tpl = has_official_template(
+        edited_category or existing or "", platform=target_platform, user_id=user_id
+    )
     has_specs_in_db = _platform_has_any_specs(target_platform)
     if has_tpl or not has_specs_in_db or target_platform != "ozon":
         fallback_cat = (

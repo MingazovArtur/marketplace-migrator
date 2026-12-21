@@ -20,9 +20,9 @@ from services.xlsx_generator.columns import (
     YM_HINT_FILL,
 )
 from services.xlsx_generator.common import _norm, _unique_articles
-from services.xlsx_safe import is_formula_like
 from services.xlsx_generator.yandex._instruction import _populate_yandex_instruction_sheet
 from services.xlsx_generator.yandex._values import _yandex_cell_value
+from services.xlsx_safe import is_formula_like
 
 
 def build_yandex_workbook(products: list, spec: dict | None = None) -> Workbook:

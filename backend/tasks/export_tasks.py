@@ -91,7 +91,7 @@ def generate_xlsx_export_task(
     )
 
     try:
-        data, filename = generate_export(products, specs_by_category, platform)
+        data, filename = generate_export(products, specs_by_category, platform, user_id=user_id)
 
         # Сохранение файла на общий том /app/media/exports
         file_path = _ensure_exports_dir() / f"{self.request.id}_{filename}"

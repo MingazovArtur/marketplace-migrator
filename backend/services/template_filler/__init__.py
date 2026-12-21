@@ -34,6 +34,11 @@ from services.template_filler._common import (
     VAT_LABELS,
     _norm,
 )
+from services.template_filler._dedup import (
+    content_fingerprint,
+    find_duplicate,
+    name_key,
+)
 from services.template_filler._filler import fill_official_template
 from services.template_filler._storage import (
     INDEX_PATH,
@@ -47,6 +52,16 @@ from services.template_filler._storage import (
     save_official_template,
     template_path,
     validate_template_bytes,
+)
+from services.template_filler._user_store import (
+    delete_user_template,
+    get_user_template_meta,
+    has_user_template,
+    list_user_templates,
+    read_user_template_bytes,
+    read_user_template_file,
+    save_user_template,
+    user_template_path,
 )
 from services.template_filler._values import (
     _build_enum_fix,
@@ -66,6 +81,19 @@ __all__ = [
     "save_official_template",
     "delete_official_template",
     "validate_template_bytes",
+    # R58: личные шаблоны пользователей
+    "delete_user_template",
+    "get_user_template_meta",
+    "has_user_template",
+    "list_user_templates",
+    "read_user_template_bytes",
+    "read_user_template_file",
+    "save_user_template",
+    "user_template_path",
+    # R58: дедупликация загрузок (по наполнению и названию)
+    "content_fingerprint",
+    "find_duplicate",
+    "name_key",
     # Приватные имена, используемые xlsx_generator (aliexpress/megamarket)
     "_build_enum_fix",
     "_expand_products_for_platform",

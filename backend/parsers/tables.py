@@ -22,8 +22,6 @@ import csv
 import io
 import zipfile
 
-from openpyxl import load_workbook
-
 # R30 (С-2 ревью): потолок строк импортируемых таблиц. XLSX в пределах лимита
 # роута (15 МБ) раскладывается openpyxl в сотни тысяч строк, которые парсер
 # затем обходил целиком. 50 000 — с запасом над реальными прайсами;
@@ -191,31 +189,33 @@ def read_csv_table(content: bytes, max_rows: int | None = MAX_TABLE_ROWS) -> Tab
 
 
 def _assert_xlsx_size_safe(content: bytes) -> None:
-    """R44 (F2): пре-чек суммарного НЕСЖАТОГО объёма записей zip-архива.
+    """R44 (F2): пре-чек контейнера XLSX (zip) до openpyxl.
 
     XLSX — zip: 5 МБ архива при DEFLATE ~1000:1 разворачивается в гигабайты
     XML. Читаем только zip-централ (file_size заявлен в заголовке записи,
     распаковка не нужна) — бомба отсеивается до openpyxl.
+
+    R58: контейнерная проверка (суммарный объём + число записей + ratio)
+    делегирована services/xlsx_safe.assert_safe_zip — единая реализация
+    для импорт- и шаблон-лейнов. Лимит объёма здесь конфиг-зависимый
+    (XLSX_UNCOMPRESSED_MAX_BYTES, Коммит 10; модульная константа — дефолт
+    для запусков без Settings).
     """
-    try:
-        with zipfile.ZipFile(io.BytesIO(content)) as zf:
-            total = sum(info.file_size for info in zf.infolist())
-    except zipfile.BadZipFile as e:
-        raise ValueError(f"Файл не является корректным XLSX (zip): {e}") from e
-    # Коммит 10: лимит вынесен в конфиг (XLSX_UNCOMPRESSED_MAX_BYTES);
-    # модульная константа остаётся дефолтом для запусков без Settings.
     try:
         from core.config import settings as _settings
 
         limit = int(_settings.XLSX_UNCOMPRESSED_MAX_BYTES)
     except Exception:  # pragma: no cover — конфиг недоступен (изоляция парсера)
         limit = MAX_XLSX_UNCOMPRESSED_MB * 1024 * 1024
-    if total > limit:
-        raise ValueError(
-            f"Файл разворачивается в {total / (1024 * 1024):.0f} МБ — "
-            f"превышен потолок несжатого объёма {limit // (1024 * 1024)} МБ. "
-            "Файл похож на архив-бомбу; разделите его на части"
-        )
+
+    from services.xlsx_safe import UnsafeZipError, assert_safe_zip
+
+    try:
+        assert_safe_zip(content, total_limit=limit)
+    except UnsafeZipError as e:
+        raise ValueError(f"Файл похож на архив-бомбу: {e}") from e
+    except zipfile.BadZipFile as e:
+        raise ValueError(f"Файл не является корректным XLSX (zip): {e}") from e
 
 
 def open_safe_workbook(content: bytes):
@@ -233,7 +233,11 @@ def open_safe_workbook(content: bytes):
     работает без переоткрытия книги.
     """
     _assert_xlsx_size_safe(content)
-    return load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    # R58: реализация вынесена в services/xlsx_safe (единая точка лейнов);
+    # здесь — семантика импорта: read_only + data_only.
+    from services.xlsx_safe import open_safe_workbook as _open_safe
+
+    return _open_safe(content, read_only=True, data_only=True)
 
 
 class ExcelBook:

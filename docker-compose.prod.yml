@@ -28,11 +28,20 @@ services:
     # после logout токенам). noeviction: при заполнении 150 МБ Redis отказывает
     # запись — ошибка видна в логах сразу, данные не теряются. Для брокера
     # сообщений это единственно верная политика (документация Redis/Celery).
-    command: redis-server --maxmemory 150mb --maxmemory-policy noeviction --appendonly yes
+    # R58 (Redis ACL, бэклог аудита R56 §4.5): пароль обязателен в проде
+    # (гейт ensure_production_security не пустит backend без REDIS_PASSWORD).
+    # $$ — экранирование compose: пароль разворачивается шеллом контейнера,
+    # в YAML-интерполяции не участвует (секрет не светится в `docker config`).
+    command: >
+      sh -c 'exec redis-server
+      --requirepass "$$REDIS_PASSWORD"
+      --maxmemory 150mb --maxmemory-policy noeviction --appendonly yes'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD обязателен в .env (см. .env.example)}
     volumes:
       - redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", 'redis-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG']
       interval: 5s
       timeout: 3s
       retries: 10
@@ -49,11 +58,12 @@ services:
     restart: "no"
     user: "0:0"
     command: >
-      sh -c 'find /app/media /app/templates/ozon ! -user app -exec chown app:app {} +
-      && echo "volumes_fix: права на media/ozon_templates проверены"'
+      sh -c 'find /app/media /app/templates/ozon /app/templates/users ! -user app -exec chown app:app {} +
+      && echo "volumes_fix: права на media/ozon_templates/user_templates проверены"'
     volumes:
       - media:/app/media
       - ozon_templates:/app/templates/ozon
+      - user_templates:/app/templates/users
     networks: [internal]
 
   backend:
@@ -80,6 +90,9 @@ services:
       # откажется стартовать (R44/F3).
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      # R58: Redis ACL. Пустой в .env — инъекции не будет (dev); в проде
+      # обязан быть задан: гейт ensure_production_security + requirepass выше.
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-1440}
@@ -94,6 +107,7 @@ services:
     volumes:
       - media:/app/media
       - ozon_templates:/app/templates/ozon
+      - user_templates:/app/templates/users
     depends_on:
       db:
         condition: service_healthy
@@ -128,6 +142,9 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-production}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      # R58: Redis ACL. Пустой в .env — инъекции не будет (dev); в проде
+      # обязан быть задан: гейт ensure_production_security + requirepass выше.
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
       OZON_CLIENT_ID: ${OZON_CLIENT_ID:-}
       OZON_API_KEY: ${OZON_API_KEY:-}
@@ -136,6 +153,7 @@ services:
     volumes:
       - media:/app/media
       - ozon_templates:/app/templates/ozon
+      - user_templates:/app/templates/users
     depends_on:
       backend:
         condition: service_healthy
@@ -162,6 +180,9 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-production}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      # R58: Redis ACL. Пустой в .env — инъекции не будет (dev); в проде
+      # обязан быть задан: гейт ensure_production_security + requirepass выше.
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
       OZON_CLIENT_ID: ${OZON_CLIENT_ID:-}
       OZON_API_KEY: ${OZON_API_KEY:-}
@@ -170,6 +191,7 @@ services:
     volumes:
       - media:/app/media
       - ozon_templates:/app/templates/ozon
+      - user_templates:/app/templates/users
     depends_on:
       backend:
         condition: service_healthy
@@ -199,6 +221,9 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-production}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      # R58: Redis ACL. Пустой в .env — инъекции не будет (dev); в проде
+      # обязан быть задан: гейт ensure_production_security + requirepass выше.
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
       OZON_CLIENT_ID: ${OZON_CLIENT_ID:-}
       OZON_API_KEY: ${OZON_API_KEY:-}
@@ -208,6 +233,7 @@ services:
     volumes:
       - media:/app/media
       - ozon_templates:/app/templates/ozon
+      - user_templates:/app/templates/users
     depends_on:
       backend:
         condition: service_healthy
@@ -237,12 +263,16 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-production}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      # R58: Redis ACL. Пустой в .env — инъекции не будет (dev); в проде
+      # обязан быть задан: гейт ensure_production_security + requirepass выше.
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:-${REDIS_URL}}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-${REDIS_URL}}
     volumes:
       - media:/app/media
       - ozon_templates:/app/templates/ozon
+      - user_templates:/app/templates/users
     depends_on:
       backend:
         condition: service_healthy
@@ -263,6 +293,9 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-production}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      # R58: Redis ACL. Пустой в .env — инъекции не будет (dev); в проде
+      # обязан быть задан: гейт ensure_production_security + requirepass выше.
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:-${REDIS_URL}}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-${REDIS_URL}}
@@ -321,6 +354,7 @@ volumes:
   certs:
   webroot:
   ozon_templates:
+  user_templates:
 
 networks:
   internal:

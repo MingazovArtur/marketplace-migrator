@@ -84,6 +84,20 @@ class Settings(BaseSettings):
 
     # --- Redis (Celery + rate-limit) ---
     REDIS_URL: str = "redis://redis:6379/0"
+    # R58 (Redis ACL, бэклог аудита R56 §4.5): пароль Redis. Пусто — без AUTH
+    # (dev: 127.0.0.1, компенсировано сетью). В проде обязателен (гейт ниже),
+    # инъектируется в REDIS_URL для всех клиентов приложения.
+    REDIS_PASSWORD: str = ""
+
+    @property
+    def redis_url_with_auth(self) -> str:
+        """REDIS_URL с паролем, если REDIS_PASSWORD задан (R58).
+
+        Единая точка для всех клиентов приложения (redis_client, rate_limit,
+        cache_service, export/_support, demo_data): URL в конфигах остается
+        «чистым», секрет не светится ни в .env-URL, ни в YAML компоуза.
+        """
+        return _inject_redis_password(self.REDIS_URL, self.REDIS_PASSWORD)
 
     # --- Email (SMTP) ---
     SMTP_ENABLED: bool = False
@@ -187,13 +201,16 @@ class Settings(BaseSettings):
             if v.startswith("["):
                 try:
                     parsed = json.loads(v)
-                    return {
-                        str(x).strip().lower() for x in parsed if str(x).strip()
-                    } if isinstance(parsed, list) else set()
+                    return (
+                        {str(x).strip().lower() for x in parsed if str(x).strip()}
+                        if isinstance(parsed, list)
+                        else set()
+                    )
                 except json.JSONDecodeError:
                     return set()
             return {x.strip().lower() for x in v.split(",") if x.strip()}
         return set()
+
     # Тизер пакетов для гейта (JSON-строка — как CORS_ORIGINS, чтобы .env
     # не требовал кавычек и экранирования)
     PUBLIC_PACKS_TEASER: str = (
@@ -347,7 +364,26 @@ class Settings(BaseSettings):
 
 
 @lru_cache
-def get_settings() -> Settings:
+def _inject_redis_password(url: str, password: str) -> str:
+    """Вставить :password@ в redis://-URL, если пароль задан и URL его не содержит.
+
+    Р58 (Redis ACL). Правила:
+      - пароль пуст или URL уже содержит «@» (учетные данные есть) — как есть;
+      - не-redis:// схема — как есть (инъекция чужих схем не нужна);
+      - спецсимволы пароля кодируются (quote) — URL остается валидным.
+    """
+    if not password or not url:
+        return url
+    parsed = urlparse(url)
+    if parsed.scheme not in ("redis", "rediss") or parsed.username or "@" in (url or ""):
+        return url
+    from urllib.parse import quote
+
+    auth = f":{quote(str(password), safe='')}"
+    return url.replace(f"{parsed.scheme}://", f"{parsed.scheme}://{auth}@", 1)
+
+
+def get_settings() -> Settings():
     """Singleton настроек."""
     return Settings()
 
@@ -443,6 +479,19 @@ def ensure_production_security(s: "Settings | None" = None) -> None:
         raise RuntimeError(
             "ENVIRONMENT=production, но SECRET_KEY (или JWT_SECRET) не задан. "
             "Укажите SECRET_KEY в .env или переменной окружения."
+        )
+
+    # R58 (Redis ACL, бэклог аудита R56 §4.5): прод-Redis без пароля —
+    # компрометация любого соседнего контейнера внутренней сети даёт полный
+    # доступ к брокеру (подмена/кража задач), jti-блэклисту и счётчикам
+    # rate-limit. Требуем ACL-пароль наравне с остальными секретами.
+    if not cfg.REDIS_PASSWORD:
+        raise RuntimeError(
+            "ENVIRONMENT=production, но REDIS_PASSWORD не задан — Redis работает "
+            "без ACL. Сгенерируйте пароль (например, python -c "
+            '"import secrets; print(secrets.token_hex(16))"), укажите его '
+            "в .env и перезапустите стек: docker compose up -d (redis поднимется "
+            "с --requirepass)."
         )
 
     # Коммит 12: прод с включённым Kaspi API и без ключей шифрования токенов

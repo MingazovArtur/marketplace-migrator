@@ -69,7 +69,7 @@ const formatDate = (iso) => {
   }
 };
 
-const TemplatesPage = ({ onNotify }) => {
+const TemplatesPage = ({ onNotify, user }) => {
   const [selectedPlatform, setSelectedPlatform] = useState('yandex');
   const [filterPlatform, setFilterPlatform] = useState('all');
   const [categoryName, setCategoryName] = useState(UNIVERSAL_LABEL);
@@ -79,6 +79,15 @@ const TemplatesPage = ({ onNotify }) => {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
+
+  // R58 «Мои шаблоны»: личные шаблоны пользователя (приоритетнее общих эталонов)
+  const [myCategoryName, setMyCategoryName] = useState(UNIVERSAL_LABEL);
+  const [myFile, setMyFile] = useState(null);
+  const [myTemplates, setMyTemplates] = useState([]);
+  const [myStatus, setMyStatus] = useState(null);
+  const [uploadingMy, setUploadingMy] = useState(false);
+  const myFileInputRef = useRef(null);
+  const isAdmin = user?.role === 'admin';
 
   const notify = useCallback(
     (msg) => {
@@ -118,6 +127,35 @@ const TemplatesPage = ({ onNotify }) => {
       setCategoryName(UNIVERSAL_LABEL);
     }
   }, [selectedPlatform, loadSpecNames]);
+
+  // R58: личные шаблоны — листинг и статус-подсказка (какой шаблон сработает
+  // при выгрузке). Статус обновляется при смене площадки/категории — лёгкий GET.
+  const loadMyTemplates = useCallback(async () => {
+    try {
+      const data = await api.listMyTemplates();
+      setMyTemplates(data?.templates || []);
+    } catch {
+      setMyTemplates([]);
+    }
+  }, []);
+
+  const loadMyStatus = useCallback(async () => {
+    try {
+      setMyStatus(
+        await api.getMyTemplateStatus(myCategoryName || UNIVERSAL_LABEL, selectedPlatform)
+      );
+    } catch {
+      setMyStatus(null);
+    }
+  }, [myCategoryName, selectedPlatform]);
+
+  useEffect(() => {
+    loadMyTemplates();
+  }, [loadMyTemplates]);
+
+  useEffect(() => {
+    loadMyStatus();
+  }, [loadMyStatus]);
 
   const handleFileChange = (e) => {
     const picked = e.target.files?.[0] || null;
@@ -171,6 +209,49 @@ const TemplatesPage = ({ onNotify }) => {
       await api.deleteOzonTemplate(tpl.category_name, tpl.platform || 'ozon');
       notify(`✅ Эталон «${tpl.category_name}» (${tpl.platform || 'ozon'}) удалён`);
       await loadTemplates();
+    } catch (e) {
+      notify('❌ ' + e.message);
+    }
+  };
+
+  // R58: личные шаблоны — те же сценарии, что у эталонов, но в собственном scope
+  const handleMyUpload = async (e) => {
+    e.preventDefault();
+    if (!myFile) {
+      notify('❌ Выберите файл шаблона (.xlsx)');
+      return;
+    }
+    const finalCat = (myCategoryName || '').trim() || UNIVERSAL_LABEL;
+    setUploadingMy(true);
+    try {
+      const res = await api.uploadMyTemplate(finalCat, myFile, selectedPlatform);
+      notify(`✅ ${res.message || 'Личный шаблон сохранён'}`);
+      setMyFile(null);
+      if (myFileInputRef.current) myFileInputRef.current.value = '';
+      await loadMyTemplates();
+      await loadMyStatus();
+    } catch (err) {
+      // 409 от дедупа (по наполнению/названию) приходит понятным текстом
+      notify('❌ ' + err.message);
+    } finally {
+      setUploadingMy(false);
+    }
+  };
+
+  const handleMyDownload = async (tpl) => {
+    try {
+      await api.downloadMyTemplate(tpl.category_name, tpl.platform || 'ozon');
+    } catch (e) {
+      notify('❌ ' + e.message);
+    }
+  };
+
+  const handleMyDelete = async (tpl) => {
+    try {
+      await api.deleteMyTemplate(tpl.category_name, tpl.platform || 'ozon');
+      notify(`✅ Личный шаблон «${tpl.category_name}» (${tpl.platform || 'ozon'}) удалён`);
+      await loadMyTemplates();
+      await loadMyStatus();
     } catch (e) {
       notify('❌ ' + e.message);
     }
@@ -266,7 +347,9 @@ const TemplatesPage = ({ onNotify }) => {
         </div>
       </div>
 
-      {/* 2. Форма загрузки эталонного шаблона */}
+      {/* 2. Форма загрузки эталонного шаблона (R58: только админам —
+          эталон влияет на экспорт всех; пользователям — блок «Мои шаблоны») */}
+      {isAdmin ? (
       <form className="card" onSubmit={handleUpload} style={{ marginBottom: '1.5rem' }}>
         <h3
           style={{
@@ -343,6 +426,15 @@ const TemplatesPage = ({ onNotify }) => {
           шаблона и запишет ваши товары в оригинальные столбцы.
         </p>
       </form>
+      ) : (
+        <div className="card" style={{ marginBottom: '1.5rem' }}>
+          <p className="form-hint" style={{ margin: 0 }}>
+            🔒 Загрузка общих эталонов доступна администраторам. Свой шаблон для{' '}
+            <strong>{currentPlatformMeta.name}</strong> вы можете загрузить в блоке «Мои
+            шаблоны» ниже — он будет приоритетнее общего эталона.
+          </p>
+        </div>
+      )}
 
       {/* 3. Список загруженных эталонов */}
       <div className="card">
@@ -441,6 +533,171 @@ const TemplatesPage = ({ onNotify }) => {
                             variant="outline"
                             onClick={() => handleDelete(t)}
                             title="Удалить эталон"
+                            style={{ color: 'var(--accent-danger)' }}
+                          >
+                            <Icon name="trash" size={14} />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 4. R58: Мои шаблоны — загрузка (личный scope, приоритет при выгрузке) */}
+      <form className="card" onSubmit={handleMyUpload} style={{ marginBottom: '1.5rem' }}>
+        <h3
+          style={{
+            marginBottom: '0.75rem',
+            fontSize: '1.05rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+          }}
+        >
+          <Icon name="template" size={18} /> 4. Мои шаблоны ({' '}
+          <span style={{ color: currentPlatformMeta.color }}>{currentPlatformMeta.name}</span>)
+        </h3>
+        <p className="form-hint" style={{ marginTop: 0 }}>
+          Личный шаблон используется ТОЛЬКО для ваших выгрузок и приоритетнее общего эталона.
+          Дубликаты не сохраняются: одинаковые файл (по наполнению) и название (в рамках
+          площадки) отклоняются с пояснением.
+        </p>
+
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 280px' }}>
+            <input
+              className="form-input"
+              type="text"
+              list={`tpl-spec-names-${selectedPlatform}`}
+              value={myCategoryName}
+              onChange={(e) => setMyCategoryName(e.target.value)}
+              placeholder={
+                selectedPlatform === 'yandex'
+                  ? 'Универсальный (все категории)'
+                  : 'Универсальный (все категории) или Одежда / Футболка'
+              }
+            />
+          </div>
+          <div>
+            <input
+              ref={myFileInputRef}
+              type="file"
+              accept=".xlsx"
+              onChange={(e) => {
+                setMyFile(e.target.files?.[0] || null);
+              }}
+              style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}
+            />
+          </div>
+          <Button type="submit" disabled={uploadingMy || !myFile} loading={uploadingMy}>
+            <Icon name="import" size={16} /> Сохранить мой шаблон
+          </Button>
+        </div>
+
+        {myStatus && (
+          <p className="form-hint" style={{ marginTop: '0.6rem', marginBottom: 0 }}>
+            {myStatus.source === 'personal' && (
+              <>
+                ✅ При выгрузке «{myStatus.category}» сработает <strong>ваш личный шаблон</strong>{' '}
+                (приоритетнее общего эталона «{myStatus.global?.category_name || '—'}»).
+              </>
+            )}
+            {myStatus.source === 'global' && (
+              <>
+                ℹ️ Личного шаблона для «{myStatus.category}» нет — сработает общий эталон «
+                {myStatus.global?.category_name || '—'}». Загрузите свой, чтобы переопределить.
+              </>
+            )}
+            {!myStatus.source && (
+              <>
+                ⚠️ Ни личного шаблона, ни общего эталона для «{myStatus.category}» — выгрузка
+                соберётся резервным генератором по структуре площадки.
+              </>
+            )}
+          </p>
+        )}
+      </form>
+
+      {/* 5. R58: список личных шаблонов */}
+      <div className="card">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            marginBottom: '1rem',
+          }}
+        >
+          <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
+            Мои шаблоны ({myTemplates.length}) — только ваши выгрузки
+          </h3>
+          <Button variant="secondary" onClick={loadMyTemplates}>
+            <Icon name="refresh" size={16} /> Обновить
+          </Button>
+        </div>
+
+        {myTemplates.length === 0 ? (
+          <div className="empty-state" style={{ padding: '2rem 1rem' }}>
+            <p className="empty-state-text">
+              Личных шаблонов пока нет. Скачайте шаблон в кабинете площадки и загрузите его в
+              форме выше — он будет использоваться только для ваших выгрузок.
+            </p>
+          </div>
+        ) : (
+          <div className="table-scroll">
+            <table className="stats-table">
+              <thead>
+                <tr>
+                  <th>Площадка</th>
+                  <th>Название / Категория</th>
+                  <th>Столбцов</th>
+                  <th>Дата загрузки</th>
+                  <th style={{ textAlign: 'right' }}>Действия</th>
+                </tr>
+              </thead>
+              <tbody>
+                {myTemplates.map((t) => {
+                  const pl = t.platform || 'ozon';
+                  const pMeta = PLATFORM_OPTIONS.find((p) => p.id === pl) || PLATFORM_OPTIONS[1];
+                  return (
+                    <tr key={`my-${pl}::${t.category_name}`}>
+                      <td>
+                        <span
+                          className="source-badge"
+                          style={{
+                            borderColor: pMeta.color,
+                            color: pMeta.color,
+                            fontWeight: 700,
+                          }}
+                        >
+                          {pMeta.name}
+                        </span>
+                      </td>
+                      <td style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                        {t.category_name}
+                      </td>
+                      <td>{t.columns ?? '—'}</td>
+                      <td>{formatDate(t.uploaded_at)}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="row-actions">
+                          <Button
+                            variant="secondary"
+                            onClick={() => handleMyDownload(t)}
+                            title="Скачать исходный файл"
+                          >
+                            <Icon name="import" size={14} /> Скачать
+                          </Button>
+                          <Button
+                            variant="outline"
+                            onClick={() => handleMyDelete(t)}
+                            title="Удалить личный шаблон"
                             style={{ color: 'var(--accent-danger)' }}
                           >
                             <Icon name="trash" size={14} />

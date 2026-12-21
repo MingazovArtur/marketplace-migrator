@@ -325,7 +325,7 @@ def validate_products(products: list[dict], platform: str) -> dict:
     issues_by_product = []
     ready = with_warnings = with_errors = 0
 
-    for p, preexport_key in zip(products, product_keys):
+    for p, preexport_key in zip(products, product_keys, strict=False):
         issues = validate_product(p, platform) + preexport["issues_by_product"].get(
             preexport_key, []
         )

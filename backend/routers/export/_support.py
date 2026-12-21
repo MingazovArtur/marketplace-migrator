@@ -51,7 +51,7 @@ CELERY_XLSX_TIMEOUT_SEC = int(os.getenv("CELERY_XLSX_TIMEOUT_SEC", "180"))
 # --- IDOR-защита фоновых задач экспорта (было В-2 код-ревью) ---
 # Реестр владельцев task_id: без него любой авторизованный пользователь
 # мог скачать чужой XLSX/ZIP, зная/подобрав task_id.
-_redis = redis.from_url(settings.REDIS_URL, decode_responses=True)
+_redis = redis.from_url(settings.redis_url_with_auth, decode_responses=True)
 EXPORT_TASK_TTL_SEC = 24 * 3600  # ключ живёт столько же, сколько файл в /media/exports
 
 

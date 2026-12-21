@@ -1,18 +1,21 @@
 """Хранилище эталонных шаблонов: index.json + файлы XLSX, мультиплатформенное,
 с умным фолбэком поиска (точное совпадение → лист категории → универсальный → первый)."""
 
-import io
 import json
 import logging
 import os
 from datetime import datetime
 from pathlib import Path
 
-from openpyxl import load_workbook
-
 from core.exceptions import AppException
+
+# R58: user_id-резолюция (личный шаблон приоритетнее общего эталона).
+# Верхнего цикла нет: _user_store импортирует _storage ТОЛЬКО лениво
+# (внутри функций), а этот импорт нужен на уровне модуля.
+from services.template_filler import _user_store
 from services.template_filler._common import UNIVERSAL_NAMES, _slug
 from services.template_filler._sheet_scan import _find_data_sheet, _find_header_row
+from services.xlsx_safe import UnsafeZipError, open_safe_workbook
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +89,9 @@ def _load_index() -> dict[str, dict]:
                 "uploaded_at": val.get("uploaded_at"),
                 "uploaded_by": val.get("uploaded_by"),
                 "columns": val.get("columns"),
+                # R58: дедуп по наполнению. У записей до R58 поля нет —
+                # fingerprint снимается лениво (_dedup.find_duplicate)
+                "content_hash": val.get("content_hash"),
             }
     return out
 
@@ -101,7 +107,8 @@ def _save_index(index: dict[str, dict]) -> None:
 def _count_columns(data: bytes) -> int | None:
     """Число непустых колонок в строке заголовков шаблона."""
     try:
-        wb = load_workbook(io.BytesIO(data), read_only=True)
+        # R58: контейнер проверяется на zip-бомбу до openpyxl (аудит R56)
+        wb = open_safe_workbook(data, read_only=True)
         try:
             ws = _find_data_sheet(wb)
             row = _find_header_row(ws) or 2
@@ -156,11 +163,24 @@ def _resolve_template_meta(category_name: str | None, platform: str = "ozon") ->
 # ==================== Публичный API хранилища ====================
 
 
-def has_official_template(category_name: str = "", platform: str = "ozon") -> bool:
+def has_official_template(
+    category_name: str = "", platform: str = "ozon", user_id: int | None = None
+) -> bool:
+    """Есть ли пригодный шаблон для выгрузки (R58: личный → общий)."""
+    if user_id is not None and _user_store.has_user_template(user_id, category_name, platform):
+        return True
     return _resolve_template_meta(category_name, platform) is not None
 
 
-def template_path(category_name: str = "", platform: str = "ozon") -> Path | None:
+def template_path(
+    category_name: str = "", platform: str = "ozon", user_id: int | None = None
+) -> Path | None:
+    """Путь до шаблона для выгрузки. R58: личный шаблон пользователя
+    приоритетнее общего эталона (влияет только на экспорт владельца)."""
+    if user_id is not None:
+        p = _user_store.user_template_path(user_id, category_name, platform)
+        if p:
+            return p
     meta = _resolve_template_meta(category_name, platform)
     if not meta:
         return None
@@ -168,7 +188,14 @@ def template_path(category_name: str = "", platform: str = "ozon") -> Path | Non
     return p if p.exists() else None
 
 
-def get_template_meta(category_name: str = "", platform: str = "ozon") -> dict | None:
+def get_template_meta(
+    category_name: str = "", platform: str = "ozon", user_id: int | None = None
+) -> dict | None:
+    """Метаданные эффективного шаблона (какой реально сработает при выгрузке)."""
+    if user_id is not None:
+        m = _user_store.get_user_template_meta(user_id, category_name, platform)
+        if m:
+            return m
     return _resolve_template_meta(category_name, platform)
 
 
@@ -203,6 +230,7 @@ def save_official_template(
     data: bytes,
     uploaded_by: str | None = None,
     platform: str = "ozon",
+    content_hash: str | None = None,
 ) -> dict:
     TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
     pl = (platform or "ozon").lower().strip()
@@ -230,6 +258,7 @@ def save_official_template(
         "uploaded_at": datetime.now().isoformat(timespec="seconds"),
         "uploaded_by": uploaded_by,
         "columns": _count_columns(data),
+        "content_hash": content_hash,
     }
     idx[key] = meta
     _save_index(idx)
@@ -261,9 +290,15 @@ def delete_official_template(category_name: str, platform: str = "ozon") -> bool
 
 
 def validate_template_bytes(data: bytes, platform: str = "ozon") -> str | None:
-    """Проверяет, что загруженный файл является корректным XLSX-шаблоном площадки."""
+    """Проверяет, что загруженный файл является корректным XLSX-шаблоном площадки.
+
+    R58: сначала контейнер — assert_safe_zip отсеивает zip-бомбы ДО
+    попытки распаковки openpyxl (бэклог аудита R56 §4.5).
+    """
     try:
-        wb = load_workbook(io.BytesIO(data), read_only=True)
+        wb = open_safe_workbook(data, read_only=True)
+    except UnsafeZipError as e:
+        return f"Файл не прошёл проверку контейнера: {e}"
     except Exception as e:
         return f"Файл не читается как XLSX: {e}"
     try:

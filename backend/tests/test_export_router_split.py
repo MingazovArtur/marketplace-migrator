@@ -17,6 +17,12 @@ EXPECTED_ROUTES = {
     ("/api/export/ozon-template/status", "GET"),
     ("/api/export/ozon-template/download", "GET"),
     ("/api/export/ozon-template", "DELETE"),
+    # R58: личные шаблоны пользователей
+    ("/api/export/my-templates/upload", "POST"),
+    ("/api/export/my-templates/list", "GET"),
+    ("/api/export/my-templates/status", "GET"),
+    ("/api/export/my-templates/download", "GET"),
+    ("/api/export/my-templates", "DELETE"),
     ("/api/export/preview/{platform}", "GET"),
     ("/api/export/template/{platform}", "GET"),
     ("/api/export/platform/{platform}", "GET"),

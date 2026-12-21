@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # decode_responses=True: значения читаются строками (JSON сессий, счётчики) —
 # тот же флаг, что у клиентов в core/rate_limit.py и services/cache_service.py
-redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+redis_client = redis.from_url(settings.redis_url_with_auth, decode_responses=True)
 
 
 def get_redis() -> redis.Redis:

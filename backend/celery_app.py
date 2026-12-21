@@ -4,9 +4,19 @@ from celery import Celery
 from celery.schedules import crontab
 from kombu import Queue
 
+# R58 (Redis ACL, бэклог аудита R56 §4.5): если задан REDIS_PASSWORD и URL
+# не содержит учетных данных — пароль инъектируется в broker/result URL.
+# Компоуз остается с «чистыми» URL; учетные данные не светятся в YAML.
+from core.config import _inject_redis_password
+
 # Берем URL из переменных окружения (задается в docker-compose)
-broker_url = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-result_backend = os.getenv("CELERY_RESULT_BACKEND", broker_url)
+_env_password = os.getenv("REDIS_PASSWORD", "")
+broker_url = _inject_redis_password(
+    os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0"), _env_password
+)
+result_backend = _inject_redis_password(
+    os.getenv("CELERY_RESULT_BACKEND", broker_url), _env_password
+)
 
 celery_app = Celery(
     "marketplace_migrator",
@@ -23,6 +33,19 @@ celery_app.conf.update(
     enable_utc=True,
     task_track_started=True,
     worker_prefetch_multiplier=1,
+    # R58 (бэклог аудита R56 §4.5): at-least-once вместо at-most-once.
+    # Раньше task_acks_late был включен только у purge-тасок (0062): падение
+    # воркера mid-flight теряло задачу навсегда. Теперь глобально: воркер
+    # падает — задача возвращается в очередь и перезапускается.
+    # Требование к задачам — идемпотентность; текущие очереди ей удовлетворяют:
+    #   default     — sync-тик (идемпотентен по user/platform/date), purge-*;
+    #   specs       — upsert спеков;
+    #   xlsx_export — файл имени task-id перезаписывается;
+    #   kaspi_api   — операции идут через ledger с дедупликацией ключей.
+    # task_reject_on_worker_lost: процесс убит (OOM/kill -9) — тоже requeue,
+    # иначе acks_late не спасает от SIGKILL (worker_lost результату не доверяем).
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
     # Выделенные очереди: default (миграции, фото), specs (долгая загрузка
     # спеков площадок — 30+ минут на Ozon), xlsx_export (тяжёлый openpyxl)
     # и kaspi_api (сетевые вызовы к Kaspi Shop API: импорт + поллинг

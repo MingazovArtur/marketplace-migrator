@@ -753,7 +753,7 @@ function App() {
               path="/templates"
               element={
                 <Suspense fallback={<ViewFallback />}>
-                  <TemplatesPage onNotify={setMessage} />
+                  <TemplatesPage onNotify={setMessage} user={user} />
                 </Suspense>
               }
             />

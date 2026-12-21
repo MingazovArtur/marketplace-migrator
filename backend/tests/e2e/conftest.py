@@ -59,6 +59,9 @@ os.environ["SECRET_KEY"] = "e2e-secret-key-not-for-production"
 os.environ["ENVIRONMENT"] = "test"
 # Эталонные шаблоны площадок — во временный каталог, не в /app/templates
 os.environ["OZON_TEMPLATES_DIR"] = str(TEMPLATES_PATH)
+# R58: личные шаблоны пользователей — рядом с эталонами (общий tmp-корень),
+# но отдельным деревом users/. Дерево чистится тестами своего модуля.
+os.environ["USER_TEMPLATES_DIR"] = str(TEMPLATES_PATH.parent / "users")
 # Стартовый админ (main.bootstrap_initial_admin создаёт его при импорте) —
 # так в тестах есть администратор без ручной правки роли в БД
 os.environ["ADMIN_USERNAME"] = "e2e-admin"

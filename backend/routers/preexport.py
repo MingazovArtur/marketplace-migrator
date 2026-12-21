@@ -51,7 +51,16 @@ def _cert_docs_payload(rows: list[ProductCertDoc]) -> dict[int, dict]:
 async def run_checks(
     request: Request,
     platform: str = Query(..., min_length=2, max_length=20, description="Целевая площадка"),
-    ids: str = Query(..., min_length=1, max_length=4000, description="ID товаров через запятую"),
+    # R58 (бэклог аудита R56 §7): max_length синхронизирован с лимитом партии —
+    # 13 символов на id (12 цифр + запятая) покрывает любые serial-int;
+    # батч из 500 id обязан проходить по длине (раньше длинные id резались
+    # на 422 раньше, чем срабатывал человекочитаемый лимит 400 ниже)
+    ids: str = Query(
+        ...,
+        min_length=1,
+        max_length=CHECKS_BATCH_LIMIT * 13,
+        description="ID товаров через запятую",
+    ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -97,9 +106,13 @@ async def run_checks(
     ]
 
     cert_rows = (
-        (await db.execute(
-            select(ProductCertDoc).where(ProductCertDoc.product_id.in_([p.id for p in products]))
-        ))
+        (
+            await db.execute(
+                select(ProductCertDoc).where(
+                    ProductCertDoc.product_id.in_([p.id for p in products])
+                )
+            )
+        )
         .scalars()
         .all()
     )

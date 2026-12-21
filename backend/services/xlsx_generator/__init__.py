@@ -41,13 +41,18 @@ __all__ = [
 ]
 
 
-def generate_export(products: list, specs_by_category: dict, platform: str):
+def generate_export(products: list, specs_by_category: dict, platform: str, user_id=None):
     """
     Возвращает (bytes, filename).
-    ✅ Приоритет 1: эталонный шаблон площадки (Яндекс Маркет, Ozon, WB, Магнит),
-       загруженный в разделе «Шаблоны» — открывается как каркас, зачищается пример
-       и заполняется товарами (формат 1:1 с кабинетом площадки).
-    ✅ Приоритет 2 (если эталон не загружен): генерация книги по структуре площадки.
+    ✅ Приоритет 1: шаблон площадки (Яндекс Маркет, Ozon, WB, Магнит) — R58:
+       личный шаблон пользователя (если есть) приоритетнее общего эталона;
+       каркас открывается, зачищается пример, заполняется товарами
+       (формат 1:1 с кабинетом площадки).
+    ✅ Приоритет 2 (если шаблона нет): генерация книги по структуре площадки.
+
+    user_id (R58) — чья выгрузка: от него зависит, какое хранилище шаблонов
+    спрашивать (личное users/{id}/ → общие эталоны). None — только общие
+    (обратная совместимость: фоновые/сервисные вызовы без контекста).
     """
     from services.template_filler import fill_official_template, has_official_template
 
@@ -58,8 +63,10 @@ def generate_export(products: list, specs_by_category: dict, platform: str):
             if products
             else ""
         )
-        if has_official_template(first_cat, platform="yandex"):
-            data = fill_official_template(first_cat, products, spec=None, platform="yandex")
+        if has_official_template(first_cat, platform="yandex", user_id=user_id):
+            data = fill_official_template(
+                first_cat, products, spec=None, platform="yandex", user_id=user_id
+            )
             return data, "yandex_market_assortment.xlsx"
 
         wb = build_yandex_workbook(products)
@@ -103,12 +110,16 @@ def generate_export(products: list, specs_by_category: dict, platform: str):
 
     files = []
     for cat, prods in groups.items():
-        if has_official_template(cat, platform=platform):
+        if has_official_template(cat, platform=platform, user_id=user_id):
             files.append(
                 (
                     f"{platform}_{_slug(cat)}",
                     fill_official_template(
-                        cat, prods, specs_by_category.get(cat), platform=platform
+                        cat,
+                        prods,
+                        specs_by_category.get(cat),
+                        platform=platform,
+                        user_id=user_id,
                     ),
                 )
             )

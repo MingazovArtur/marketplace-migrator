@@ -46,8 +46,16 @@ def no_cleanup(monkeypatch):
 def fake_generator(monkeypatch):
     rec = _Recording()
 
-    def gen(products, specs_by_category, platform):
-        rec.calls.append({"products": products, "specs": specs_by_category, "platform": platform})
+    def gen(products, specs_by_category, platform, user_id=None):
+        rec.calls.append(
+            {
+                "products": products,
+                "specs": specs_by_category,
+                "platform": platform,
+                # R58: задача передаёт владельца в генератор (личные шаблоны)
+                "user_id": user_id,
+            }
+        )
         return b"XLSX-BYTES", "export-ozon.xlsx"
 
     monkeypatch.setattr(export_tasks, "generate_export", gen)
@@ -140,7 +148,7 @@ def test_generation_failure_no_quota_no_event(
 ):
     """Ошибка генерации: квота не списана, событие не эмитится, задача падает."""
 
-    def boom(products, specs, platform):
+    def boom(products, specs, platform, user_id=None):
         raise RuntimeError("openpyxl exploded")
 
     monkeypatch.setattr(export_tasks, "generate_export", boom)

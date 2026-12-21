@@ -158,10 +158,57 @@ def test_production_with_cookie_secure_passes_gate():
         JWT_SECRET="real-secret-token-hex-32-bytes",
         DATABASE_URL="postgresql+psycopg2://u:realpass@db:5432/x",
         POSTGRES_PASSWORD="realpass",
+        # R58: Redis ACL — гейт требует пароль в проде наравне с SECRET_KEY
+        REDIS_PASSWORD="redis-acl-password",
         COOKIE_SECURE=True,
     )
     assert settings.COOKIE_SECURE is True
     ensure_production_security(settings)  # не поднимает исключений
+
+
+# ---------------------------------------------------------------------------
+# R58: Redis ACL (бэклог аудита R56 §4.5)
+# ---------------------------------------------------------------------------
+
+def test_production_without_redis_password_fails_gate():
+    """Прод без REDIS_PASSWORD — отказ старта: компрометация соседнего
+    контейнера внутренней сети не должна открывать брокер целиком."""
+    settings = Settings(
+        ENVIRONMENT="production",
+        JWT_SECRET="real-secret-token-hex-32-bytes",
+        DATABASE_URL="postgresql+psycopg2://u:realpass@db:5432/x",
+        POSTGRES_PASSWORD="realpass",
+        COOKIE_SECURE=True,
+    )
+    with pytest.raises(RuntimeError, match="REDIS_PASSWORD"):
+        ensure_production_security(settings)
+
+
+def test_inject_redis_password_variants():
+    """Инъекция :password@ в redis://-URL (R58)."""
+    from core.config import _inject_redis_password as inj
+
+    # пустой пароль / пустой URL — как есть
+    assert inj("redis://redis:6379/0", "") == "redis://redis:6379/0"
+    assert inj("", "pw") == ""
+    # пароль подставляется после схемы
+    assert inj("redis://redis:6379/0", "s3cr3t") == "redis://:s3cr3t@redis:6379/0"
+    # спецсимволы кодируются — URL остаётся валидным
+    assert inj("redis://redis:6379/0", "p@ss:w/1") == "redis://:p%40ss%3Aw%2F1@redis:6379/0"
+    # уже содержит учётные данные — не трогаем
+    assert inj("redis://u:p@redis:6379/0", "x") == "redis://u:p@redis:6379/0"
+    # не-redis схема — не наше
+    assert inj("http://redis:6379/0", "x") == "http://redis:6379/0"
+    # rediss (TLS) — тоже redis-семейство
+    assert inj("rediss://redis:6379/0", "pw") == "rediss://:pw@redis:6379/0"
+
+
+def test_redis_url_with_auth_property():
+    """Settings.redis_url_with_auth — единая точка для клиентов приложения."""
+    st = Settings(REDIS_URL="redis://redis:6379/0", REDIS_PASSWORD="pw", ENVIRONMENT="development")
+    assert st.redis_url_with_auth == "redis://:pw@redis:6379/0"
+    st2 = Settings(REDIS_URL="redis://redis:6379/0", REDIS_PASSWORD="", ENVIRONMENT="development")
+    assert st2.redis_url_with_auth == "redis://redis:6379/0"
 
 
 def test_development_gate_is_noop():

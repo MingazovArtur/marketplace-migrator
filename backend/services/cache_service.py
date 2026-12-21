@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 # Инициализация клиента Redis с проверкой подключения
 try:
-    redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+    redis_client = redis.from_url(settings.redis_url_with_auth, decode_responses=True)
     redis_client.ping()
     logger.info("✅ Redis подключен успешно для кэширования")
 except redis.ConnectionError as e:

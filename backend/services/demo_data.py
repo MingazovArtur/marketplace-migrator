@@ -330,7 +330,7 @@ def _redis():
     try:
         import redis
 
-        return redis.from_url(settings.REDIS_URL, decode_responses=True, socket_timeout=2)
+        return redis.from_url(settings.redis_url_with_auth, decode_responses=True, socket_timeout=2)
     except Exception as e:  # redis не установлен/недоступен
         logger.warning(f"demo: Redis недоступен ({e}) — сброс только по пустой подложке")
         return None

@@ -308,3 +308,47 @@ def test_public_preview_shows_preexport_warnings(client: TestClient, monkeypatch
     assert "BARCODE_CHECKSUM" in codes
     # Сертификатные статусы анониму не известны — CERT_MISSING быть не должно
     assert "CERT_MISSING" not in codes
+
+
+# ---------------------------------------------------------------------------
+# R58 (бэклог аудита R56 §7): синхронизация max_length ids с CHECKS_BATCH_LIMIT
+# ---------------------------------------------------------------------------
+
+
+def test_checks_batch_length_allows_500_long_ids(client: TestClient, user_headers: dict):
+    """Батч из 500 id по 10 цифр (5500 символов) проходит ограничение длины
+    и доходит до сервисного слоя (раньше max_length=4000 резал его на 422).
+
+    Один реальный товар + 499 несуществующих: эндпоинт отдаёт 200 с
+    проверками по найденному (чужие/несуществующие молча исключаются).
+    """
+    uid = _uid(user_headers)
+    real_id = _mk_product(uid, barcode=VALID_EAN13)
+    ids = [real_id] + [1000000000 + i for i in range(499)]
+    r = _checks(client, user_headers, ids)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "issues" in body and "checklist" in body
+    assert str(real_id) in body["issues"] or body["issues"]
+
+
+def test_checks_batch_over_limit_gets_human_400(client: TestClient, user_headers: dict):
+    """501 id — человекочитаемое 400 от лимита партии, а не фастапи-422."""
+    ids = [1000000000 + i for i in range(501)]
+    r = _checks(client, user_headers, ids)
+    assert r.status_code == 400
+    # конверт ошибок приложения: текст в envelope, не в fastapi-detail
+    assert "500" in r.text
+
+
+def test_checks_batch_absurd_length_is_422(client: TestClient, user_headers: dict):
+    """Явный мусор сверх max_length (CHECKS_BATCH_LIMIT*13) — 422 от FastAPI."""
+    from routers.preexport import CHECKS_BATCH_LIMIT
+
+    ids = "1," * ((CHECKS_BATCH_LIMIT * 13 + 100) // 2)  # >6500 символов — за лимитом
+    r = client.get(
+        "/api/preexport/checks",
+        params={"platform": "ozon", "ids": ids},
+        headers=user_headers,
+    )
+    assert r.status_code == 422

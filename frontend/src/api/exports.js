@@ -228,4 +228,69 @@ export const exportApi = {
     if (!res.ok) throw new Error(await safeError(res, 'Ошибка удаления эталона'));
     return res.json();
   },
+
+  /* ---------- Личные шаблоны пользователя (R58) ---------- */
+
+  uploadMyTemplate: async (categoryName, file, platform = 'ozon') => {
+    const fd = new FormData();
+    fd.append('category_name', categoryName);
+    fd.append('platform', platform);
+    fd.append('file', file);
+    const res = await doFetch(`${API_URL}/export/my-templates/upload`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: fd,
+    });
+    if (!res.ok) throw new Error(await safeError(res, 'Ошибка загрузки личного шаблона'));
+    return res.json();
+  },
+
+  listMyTemplates: async () => {
+    const res = await doFetch(`${API_URL}/export/my-templates/list`, { headers: getHeaders() });
+    if (!res.ok) return { templates: [] };
+    return res.json();
+  },
+
+  getMyTemplateStatus: async (categoryName, platform = 'ozon') => {
+    const res = await doFetch(
+      `${API_URL}/export/my-templates/status?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      { headers: getHeaders() }
+    );
+    if (!res.ok) return { source: null, personal: null, global: null };
+    return res.json();
+  },
+
+  downloadMyTemplate: async (categoryName, platform = 'ozon') => {
+    const res = await doFetch(
+      `${API_URL}/export/my-templates/download?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      { headers: getHeaders() }
+    );
+    if (!res.ok) throw new Error(await safeError(res, 'Не удалось скачать личный шаблон'));
+    const blob = await res.blob();
+    const filename = parseContentDisposition(
+      res.headers.get('content-disposition'),
+      `my_${platform}_template.xlsx`
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return filename;
+  },
+
+  deleteMyTemplate: async (categoryName, platform = 'ozon') => {
+    const res = await doFetch(
+      `${API_URL}/export/my-templates?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      {
+        method: 'DELETE',
+        headers: getHeaders(),
+      }
+    );
+    if (!res.ok) throw new Error(await safeError(res, 'Ошибка удаления личного шаблона'));
+    return res.json();
+  },
 };
