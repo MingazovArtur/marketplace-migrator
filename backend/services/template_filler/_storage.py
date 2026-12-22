@@ -97,9 +97,12 @@ def _load_index() -> dict[str, dict]:
 
 
 def _save_index(index: dict[str, dict]) -> None:
+    """Атомарная запись индекса (R60/N3): tmp-файл + os.replace."""
     try:
         TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-        INDEX_PATH.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = INDEX_PATH.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, INDEX_PATH)
     except OSError as e:
         raise _storage_unavailable(e) from e
 
@@ -264,6 +267,74 @@ def save_official_template(
     _save_index(idx)
     logger.info(
         f"💾 Эталон [{pl}] сохранён: '{cat}' → {fname} "
+        f"(колонок: {meta['columns']}, загрузил: {uploaded_by})"
+    )
+    return meta
+
+
+def get_official_template_exact(category_name: str, platform: str = "ozon") -> dict | None:
+    """ТОЧНАЯ запись индекса по (platform, category), без фолбэков
+    резолюции — для replace (R60/N3). Ключ регистронезависим."""
+    idx = _load_index()
+    key = _make_key(platform, category_name)
+    if key in idx:
+        return idx[key]
+    for k, meta in idx.items():
+        if k.lower() == key.lower():
+            return meta
+    return None
+
+
+def replace_official_template(
+    category_name: str,
+    data: bytes,
+    uploaded_by: str | None = None,
+    platform: str = "ozon",
+    content_hash: str | None = None,
+) -> dict:
+    """Атомарная замена существующего эталона (R60/N3, админ-полоса).
+
+    Зеркалит replace_user_template: новый файл → атомарный индекс →
+    удаление старого файла. Квоты у админ-полосы нет (другой risk-профиль)."""
+    TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+    pl = (platform or "ozon").lower().strip()
+    cat = (category_name or "").strip() or "Универсальный (все категории)"
+
+    idx = _load_index()
+    key = _make_key(pl, cat)
+    if key not in idx:  # регистронезависимый ключ — как в delete
+        key = next((k for k in idx if k.lower() == key.lower()), key)
+    old_fname = idx[key]["file"] if key in idx else None
+
+    fname = f"{pl}_{_slug(cat)}.xlsx"
+    owner = next((k for k, m in idx.items() if m["file"] == fname), None)
+    if owner and owner != key:
+        fname = f"{pl}_{_slug(cat)}_{abs(hash(key)) % 10000}.xlsx"
+
+    try:
+        (TEMPLATES_DIR / fname).write_bytes(data)
+    except OSError as e:
+        logger.error("Запись эталона %s в %s не удалась: %s", fname, TEMPLATES_DIR, e)
+        raise _storage_unavailable(e) from e
+    meta = {
+        "platform": pl,
+        "category_name": cat,
+        "file": fname,
+        "uploaded_at": datetime.now().isoformat(timespec="seconds"),
+        "uploaded_by": uploaded_by,
+        "columns": _count_columns(data),
+        "content_hash": content_hash,
+    }
+    idx[key] = meta
+    _save_index(idx)  # атомарно (tmp + os.replace)
+
+    if old_fname and old_fname != fname:
+        try:
+            (TEMPLATES_DIR / old_fname).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("Старый файл эталона %s не удалён: %s", old_fname, e)
+    logger.info(
+        f"💾 Эталон [{pl}] ЗАМЕНЁН: '{cat}' → {fname} "
         f"(колонок: {meta['columns']}, загрузил: {uploaded_by})"
     )
     return meta

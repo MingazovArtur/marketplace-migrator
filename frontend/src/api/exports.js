@@ -156,14 +156,17 @@ export const exportApi = {
     return filename;
   },
 
-  /* ---------- Эталонные шаблоны площадок ---------- */
+  /* ---------- Эталонные шаблоны площадок ----------
+     Канонические пути /api/templates/* (R60/N2); прежние
+     /api/export/ozon-template/* — legacy-алиасы с Deprecation/Sunset
+     (выключение 2027-03-22), фронтенд ходит только по канону. */
 
   uploadOzonTemplate: async (categoryName, file, platform = 'ozon') => {
     const fd = new FormData();
     fd.append('category_name', categoryName);
     fd.append('platform', platform);
     fd.append('file', file);
-    const res = await doFetch(`${API_URL}/export/ozon-template/upload`, {
+    const res = await doFetch(`${API_URL}/templates/official/upload`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: fd,
@@ -173,7 +176,7 @@ export const exportApi = {
   },
 
   listOzonTemplates: async (platform = 'ozon') => {
-    const res = await doFetch(`${API_URL}/export/ozon-template/list?platform=${enc(platform)}`, {
+    const res = await doFetch(`${API_URL}/templates/official/list?platform=${enc(platform)}`, {
       headers: getHeaders(),
     });
     if (!res.ok) return { templates: [] };
@@ -181,14 +184,14 @@ export const exportApi = {
   },
 
   listOzonTemplatesMeta: async () => {
-    const res = await doFetch(`${API_URL}/export/ozon-template/meta`, { headers: getHeaders() });
+    const res = await doFetch(`${API_URL}/templates/official/meta`, { headers: getHeaders() });
     if (!res.ok) return { templates: [] };
     return res.json();
   },
 
   getOzonTemplateStatus: async (categoryName, platform = 'ozon') => {
     const res = await doFetch(
-      `${API_URL}/export/ozon-template/status?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      `${API_URL}/templates/official/status?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
       { headers: getHeaders() }
     );
     if (!res.ok) return { has_official_template: false, meta: null };
@@ -197,7 +200,7 @@ export const exportApi = {
 
   downloadOzonTemplate: async (categoryName, platform = 'ozon') => {
     const res = await doFetch(
-      `${API_URL}/export/ozon-template/download?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      `${API_URL}/templates/official/download?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
       { headers: getHeaders() }
     );
     if (!res.ok) throw new Error(await safeError(res, 'Не удалось скачать эталон'));
@@ -219,7 +222,7 @@ export const exportApi = {
 
   deleteOzonTemplate: async (categoryName, platform = 'ozon') => {
     const res = await doFetch(
-      `${API_URL}/export/ozon-template?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      `${API_URL}/templates/official?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
       {
         method: 'DELETE',
         headers: getHeaders(),
@@ -236,7 +239,7 @@ export const exportApi = {
     fd.append('category_name', categoryName);
     fd.append('platform', platform);
     fd.append('file', file);
-    const res = await doFetch(`${API_URL}/export/my-templates/upload`, {
+    const res = await doFetch(`${API_URL}/templates/personal/upload`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: fd,
@@ -246,14 +249,14 @@ export const exportApi = {
   },
 
   listMyTemplates: async () => {
-    const res = await doFetch(`${API_URL}/export/my-templates/list`, { headers: getHeaders() });
+    const res = await doFetch(`${API_URL}/templates/personal/list`, { headers: getHeaders() });
     if (!res.ok) return { templates: [] };
     return res.json();
   },
 
   getMyTemplateStatus: async (categoryName, platform = 'ozon') => {
     const res = await doFetch(
-      `${API_URL}/export/my-templates/status?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      `${API_URL}/templates/personal/status?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
       { headers: getHeaders() }
     );
     if (!res.ok) return { source: null, personal: null, global: null };
@@ -262,7 +265,7 @@ export const exportApi = {
 
   downloadMyTemplate: async (categoryName, platform = 'ozon') => {
     const res = await doFetch(
-      `${API_URL}/export/my-templates/download?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      `${API_URL}/templates/personal/download?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
       { headers: getHeaders() }
     );
     if (!res.ok) throw new Error(await safeError(res, 'Не удалось скачать личный шаблон'));
@@ -284,7 +287,7 @@ export const exportApi = {
 
   deleteMyTemplate: async (categoryName, platform = 'ozon') => {
     const res = await doFetch(
-      `${API_URL}/export/my-templates?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
+      `${API_URL}/templates/personal?category_name=${enc(categoryName)}&platform=${enc(platform)}`,
       {
         method: 'DELETE',
         headers: getHeaders(),

@@ -97,8 +97,10 @@ def _register_second_user(client: TestClient) -> dict:
 
 
 def _upload_personal(client, headers, *, name, platform="yandex", content=None):
+    # R60/N2: канонические пути /api/templates/*; алиасы проверяет
+    # отдельный тест ниже
     return client.post(
-        "/api/export/my-templates/upload",
+        "/api/templates/personal/upload",
         data={"category_name": name, "platform": platform},
         files={"file": ("tpl.xlsx", content or _fresh_tpl(), "application/vnd.ms-excel")},
         headers=headers,
@@ -107,9 +109,29 @@ def _upload_personal(client, headers, *, name, platform="yandex", content=None):
 
 def _upload_admin(client, headers, *, name, platform="yandex", content=None):
     return client.post(
-        "/api/export/ozon-template/upload",
+        "/api/templates/official/upload",
         data={"category_name": name, "platform": platform},
         files={"file": ("tpl.xlsx", content or _fresh_tpl(), "application/vnd.ms-excel")},
+        headers=headers,
+    )
+
+
+def _replace_personal(client, headers, platform, category, content, *, confirm=True):
+    """PUT /api/templates/personal/{platform}/{category} (R60/N3)."""
+    return client.put(
+        f"/api/templates/personal/{platform}/{category}",
+        data={"confirm_replace": "true" if confirm else "false"},
+        files={"file": ("tpl.xlsx", content, "application/vnd.ms-excel")},
+        headers=headers,
+    )
+
+
+def _replace_admin(client, headers, platform, category, content, *, confirm=True):
+    """PUT /api/templates/official/{platform}/{category} (R60/N3)."""
+    return client.put(
+        f"/api/templates/official/{platform}/{category}",
+        data={"confirm_replace": "true" if confirm else "false"},
+        files={"file": ("tpl.xlsx", content, "application/vnd.ms-excel")},
         headers=headers,
     )
 
@@ -210,15 +232,14 @@ def test_personal_dedup_same_name_other_content_409(client: TestClient, user_hea
     r = _upload_personal(client, user_headers, name="Одежда / Футболки", content=_fresh_tpl("A"))
     assert r.status_code == 200, r.text
 
-    r = _upload_personal(
-        client, user_headers, name="одежда  /  ФУТБОЛКИ", content=_fresh_tpl("B")
-    )
+    r = _upload_personal(client, user_headers, name="одежда  /  ФУТБОЛКИ", content=_fresh_tpl("B"))
     assert r.status_code == 409
     assert "другим наполнением" in r.text
 
 
-def test_admin_lane_dedup_does_not_see_personal(client: TestClient, user_headers: dict,
-                                                admin_headers: dict):
+def test_admin_lane_dedup_does_not_see_personal(
+    client: TestClient, user_headers: dict, admin_headers: dict
+):
     """Дедуп админской полосы не пересекается с личной: пользователь грузит
     файл, админ грузит тот же файл как эталон — не дубликат (разные scope)."""
     tpl = _fresh_tpl("CROSS")
@@ -234,8 +255,9 @@ def test_admin_lane_dedup_does_not_see_personal(client: TestClient, user_headers
 # ---------------------------------------------------------------------------
 
 
-def test_status_shows_personal_over_global(client: TestClient, user_headers: dict,
-                                            admin_headers: dict):
+def test_status_shows_personal_over_global(
+    client: TestClient, user_headers: dict, admin_headers: dict
+):
     # Общий эталон Яндекса от админа (uuid-наполнение — уникально между прогонами)
     r = _upload_admin(client, admin_headers, name="Универсальный (все категории)")
     assert r.status_code == 200, r.text
@@ -337,8 +359,7 @@ def test_uzum_and_unknown_platform_rejected(client: TestClient, user_headers: di
 # ---------------------------------------------------------------------------
 
 
-def test_personal_quota_count_cap_and_freeing(client: TestClient, user_headers: dict,
-                                               monkeypatch):
+def test_personal_quota_count_cap_and_freeing(client: TestClient, user_headers: dict, monkeypatch):
     """Кап по количеству: 400 TEMPLATE_QUOTA_EXCEEDED с деталями; удаление
     освобождает квоту."""
     from core.config import settings
@@ -387,8 +408,9 @@ def test_personal_quota_bytes_cap(client: TestClient, user_headers: dict, monkey
     assert details["limit"]["bytes"] == len(tpl) + 1024
 
 
-def test_admin_lane_not_limited_by_personal_quota(client: TestClient, user_headers: dict,
-                                                  admin_headers: dict, monkeypatch):
+def test_admin_lane_not_limited_by_personal_quota(
+    client: TestClient, user_headers: dict, admin_headers: dict, monkeypatch
+):
     """Админская полоса общих эталонов личным капом не ограничена."""
     from core.config import settings
 
@@ -401,3 +423,263 @@ def test_admin_lane_not_limited_by_personal_quota(client: TestClient, user_heade
         client, admin_headers, name="R59 Админ вне личной квоты", content=_fresh_tpl("ADMQ")
     )
     assert r.status_code == 200, r.text
+
+
+# ---------------------------------------------------------------------------
+# R60 (N2): канонические пути + legacy-алиасы с Deprecation/Sunset
+# ---------------------------------------------------------------------------
+
+
+def test_legacy_aliases_serve_with_sunset_headers(client: TestClient, user_headers: dict):
+    """Старые пути /api/export/{ozon-template,my-templates}/* работают
+    (те же хендлеры) и отвечают заголовками Deprecation/Sunset; канон
+    /api/templates/* — без них. Заголовки стоят и на прямых Response
+    (download), и на ошибках — это middleware, не per-route dependency."""
+    from routers.export.templates import ALIAS_SUNSET_HTTP_DATE
+
+    tpl = _fresh_tpl("ALIAS")
+    assert (
+        _upload_personal(client, user_headers, name="Одежда / Футболки", content=tpl).status_code
+        == 200
+    )
+
+    # алиас: листинг
+    r = client.get("/api/export/my-templates/list", headers=user_headers)
+    assert r.status_code == 200
+    assert r.headers.get("Deprecation") == "true"
+    assert r.headers.get("Sunset") == ALIAS_SUNSET_HTTP_DATE
+    assert "Одежда / Футболки" in [t["category_name"] for t in r.json()["templates"]]
+
+    # алиас: скачивание (прямой Response) — заголовки всё равно есть
+    r = client.get(
+        "/api/export/my-templates/download",
+        params={"category_name": "Одежда / Футболки", "platform": "yandex"},
+        headers=user_headers,
+    )
+    assert r.status_code == 200
+    assert r.content == tpl
+    assert r.headers.get("Deprecation") == "true"
+    assert r.headers.get("Sunset") == ALIAS_SUNSET_HTTP_DATE
+
+    # алиас: ошибка (404 — платформа без шаблонов) тоже с заголовками —
+    # клиент увидит деприкацию и на ошибке
+    r = client.get(
+        "/api/export/my-templates/download",
+        params={"category_name": "Нет такой", "platform": "ozon"},
+        headers=user_headers,
+    )
+    assert r.status_code == 404
+    assert r.headers.get("Deprecation") == "true"
+
+    # канон: те же данные, БЕЗ заголовков деприкации
+    r = client.get("/api/templates/personal/list", headers=user_headers)
+    assert r.status_code == 200
+    assert r.headers.get("Deprecation") is None
+    assert r.headers.get("Sunset") is None
+    r = client.get(
+        "/api/templates/official/list", params={"platform": "yandex"}, headers=user_headers
+    )
+    assert r.status_code == 200
+    assert r.headers.get("Deprecation") is None
+
+
+# ---------------------------------------------------------------------------
+# R60 (N3): явный replace (PUT) с confirm_replace
+# ---------------------------------------------------------------------------
+
+
+def test_replace_personal_changes_hash_and_recalc_quota(
+    client: TestClient, user_headers: dict, monkeypatch
+):
+    """PUT заменяет контент: content_hash меняется, скачивание отдаёт новые
+    байты, старый файл удаляется; квота пересчитана — замещаемая запись не
+    считается (replace проходит при капе, под который «в лоб» не влезает)."""
+    from core.config import settings
+    from services.template_filler import content_fingerprint
+
+    tpl_small = _fresh_tpl("RPL-SMALL")
+    tpl_big = make_template_xlsx(
+        ["Артикул", "Наименование товара", "Описание товара"],
+        ["EXAMPLE-BIG", "Б" * 20000, "З" * 20000],
+    )
+    assert len(tpl_big) > len(tpl_small)  # предусловие: замена «тяжелеет»
+
+    # кап, под который сумма старого+нового НЕ влезает, а новый — влезает
+    monkeypatch.setattr(settings, "MAX_USER_TEMPLATES", 1)
+    monkeypatch.setattr(settings, "MAX_USER_TEMPLATES_BYTES", len(tpl_big) + 1024)
+
+    assert (
+        _upload_personal(
+            client, user_headers, name="Одежда / Футболки", content=tpl_small
+        ).status_code
+        == 200
+    )
+
+    r = _replace_personal(client, user_headers, "yandex", "Одежда / Футболки", tpl_big)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["replaced"] is True
+    assert body["size"] == len(tpl_big)
+
+    # hash и байты — новые; старый файл удалён (ровно один .xlsx на диске)
+    r = client.get("/api/templates/personal/list", headers=user_headers)
+    meta = r.json()["templates"][0]
+    assert meta["content_hash"] == content_fingerprint(tpl_big)
+    r = client.get(
+        "/api/templates/personal/download",
+        params={"category_name": "Одежда / Футболки", "platform": "yandex"},
+        headers=user_headers,
+    )
+    assert r.content == tpl_big
+    uid = _uid(user_headers)
+    xlsx_files = list((USERS_DIR / str(uid)).glob("*.xlsx"))
+    assert len(xlsx_files) == 1
+
+    # count-квота не выросла: новый шаблон под тем же капом по-прежнему 400
+    r = _upload_personal(
+        client, user_headers, name="Обувь / Кроссовки", content=_fresh_tpl("RPL-X")
+    )
+    assert r.status_code == 400, r.text
+
+
+def test_replace_personal_409_without_confirm_and_404_missing(
+    client: TestClient, user_headers: dict
+):
+    """Без confirm_replace — прежний 409 «на имя» (шаблон не тронут);
+    несуществующий — 404 (PUT не создаёт)."""
+
+    tpl = _fresh_tpl("NC")
+    assert (
+        _upload_personal(client, user_headers, name="Одежда / Футболки", content=tpl).status_code
+        == 200
+    )
+
+    r = _replace_personal(
+        client,
+        user_headers,
+        "yandex",
+        "Одежда / Футболки",
+        _fresh_tpl("NC2"),
+        confirm=False,
+    )
+    assert r.status_code == 409, r.text
+    assert "confirm_replace" in r.text
+
+    # контент не изменился — 409 не трогает файлы
+    r = client.get(
+        "/api/templates/personal/download",
+        params={"category_name": "Одежда / Футболки", "platform": "yandex"},
+        headers=user_headers,
+    )
+    assert r.content == tpl
+
+    # заменять нечего
+    r = _replace_personal(client, user_headers, "yandex", "Нет такого", _fresh_tpl("NC3"))
+    assert r.status_code == 404, r.text
+
+
+def test_replace_personal_content_dup_against_other_entry_409(
+    client: TestClient, user_headers: dict
+):
+    """Дубль наполнения против ДРУГОЙ своей записи — 409 (как при загрузке);
+    тот же файл под СВОИМ именем менять можно (себя из дедупа исключили)."""
+    tpl_a = _fresh_tpl("DUP-A")
+    tpl_c = _fresh_tpl("DUP-C")
+    assert (
+        _upload_personal(client, user_headers, name="Одежда / Футболки", content=tpl_a).status_code
+        == 200
+    )
+    assert (
+        _upload_personal(client, user_headers, name="Обувь / Кроссовки", content=tpl_c).status_code
+        == 200
+    )
+
+    # контент C под именем A — дубль против другой записи
+    r = _replace_personal(client, user_headers, "yandex", "Одежда / Футболки", tpl_c)
+    assert r.status_code == 409, r.text
+    assert "совпадает" in r.text
+
+    # тот же контент A под именем A — не дубль (своя запись исключена)
+    r = _replace_personal(client, user_headers, "yandex", "Одежда / Футболки", tpl_a)
+    assert r.status_code == 200, r.text
+
+
+def test_replace_personal_ownership(client: TestClient, user_headers: dict):
+    """Чужой (platform, category) для другого пользователя не существует:
+    PUT от второго пользователя — 404, файлы и метаданные первого целы."""
+    tpl = _fresh_tpl("OWN")
+    assert (
+        _upload_personal(client, user_headers, name="Одежда / Футболки", content=tpl).status_code
+        == 200
+    )
+
+    other = _register_second_user(client)
+    r = _replace_personal(client, other, "yandex", "Одежда / Футболки", _fresh_tpl("OWN2"))
+    assert r.status_code == 404, r.text
+
+    r = client.get("/api/templates/personal/list", headers=other)
+    assert r.json()["templates"] == []
+
+    r = client.get(
+        "/api/templates/personal/download",
+        params={"category_name": "Одежда / Футболки", "platform": "yandex"},
+        headers=user_headers,
+    )
+    assert r.content == tpl
+
+
+def test_replace_official_admin_flow(client: TestClient, user_headers: dict, admin_headers: dict):
+    """Админ-PUT: замена эталона меняет hash и байты; без confirm — 409;
+    не-админ — 403; несуществующий — 404."""
+    from services.template_filler import content_fingerprint
+
+    tpl = _fresh_tpl("ADM1")
+    tpl2 = _fresh_tpl("ADM2")
+    assert (
+        _upload_admin(client, admin_headers, name="Одежда / Футболки", content=tpl).status_code
+        == 200
+    )
+
+    # не-админ не может заменить общий эталон
+    r = _replace_personal_official_guard(client, user_headers, "yandex", "Одежда / Футболки", tpl2)
+    assert r.status_code == 403, r.text
+
+    # без флага — 409
+    r = _replace_admin(client, admin_headers, "yandex", "Одежда / Футболки", tpl2, confirm=False)
+    assert r.status_code == 409, r.text
+
+    # несуществующий — 404
+    r = _replace_admin(client, admin_headers, "yandex", "Нет такого", tpl2)
+    assert r.status_code == 404, r.text
+
+    # замена: hash/байты новые
+    r = _replace_admin(client, admin_headers, "yandex", "Одежда / Футболки", tpl2)
+    assert r.status_code == 200, r.text
+    assert r.json()["replaced"] is True
+
+    r = client.get(
+        "/api/templates/official/download",
+        params={"category_name": "Одежда / Футболки", "platform": "yandex"},
+        headers=user_headers,
+    )
+    assert r.content == tpl2
+    meta = template_filler_meta("yandex", "Одежда / Футболки")
+    assert meta["content_hash"] == content_fingerprint(tpl2)
+
+
+def _replace_personal_official_guard(client, headers, platform, category, content):
+    """PUT в АДМИНСКИЙ канон от обычного пользователя (должен быть 403)."""
+    return client.put(
+        f"/api/templates/official/{platform}/{category}",
+        data={"confirm_replace": "true"},
+        files={"file": ("tpl.xlsx", content, "application/vnd.ms-excel")},
+        headers=headers,
+    )
+
+
+def template_filler_meta(platform: str, category: str) -> dict:
+    from services.template_filler import get_official_template_exact
+
+    meta = get_official_template_exact(category, platform=platform)
+    assert meta is not None
+    return meta

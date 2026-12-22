@@ -62,6 +62,10 @@ from routers import (
 from routers import (
     media as media_router,  # /media с авторизацией (замена StaticFiles)
 )
+
+# R60/N2: константы деприкации legacy-алиасов шаблонного стора (не путать
+# с routers/templates.py — ГЕНЕРАТОР чистых шаблонов, другой модуль)
+from routers.export.templates import ALIAS_PATH_PREFIXES, ALIAS_SUNSET_HTTP_DATE
 from routers.health import router as health_router
 from routers.migrate_router import router as migrate_router
 from services.admin_bootstrap import bootstrap_initial_admin
@@ -185,6 +189,28 @@ async def ban_check_middleware(request: Request, call_next):
         logger.warning(f"ban_check: не удалось проверить бан пользователя: {e}")
 
     response = await call_next(request)
+    return response
+
+
+# ============================================================
+# 1c. Deprecation/Sunset на legacy-алиасах шаблонных эндпоинтов (R60/N2)
+# ============================================================
+# Канон — /api/templates/{official,personal}/*; прежние /api/export/
+# ozon-template/* и /api/export/my-templates/* — алиасы до ALIAS_SUNSET_
+# HTTP_DATE (+90 дней с 2026-12-22, дата — routers/export/templates.py).
+# Middleware, а не per-route dependency: заголовки обязаны стоять и на
+# ошибках, и на прямых Response (download отдаёт Response сам —
+# dependency-инъекция его не покрывает). Срабатывает на точный префикс
+# alias-группы, канонические пути не задевает.
+@app.middleware("http")
+async def deprecated_alias_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    for prefix in ALIAS_PATH_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            response.headers["Deprecation"] = "true"
+            response.headers["Sunset"] = ALIAS_SUNSET_HTTP_DATE
+            break
     return response
 
 
@@ -332,9 +358,13 @@ app.include_router(public.router)  # публичный превью-конту�
 app.include_router(constructor.router)  # конструктор карточки товара (Коммит 16)
 app.include_router(kaspi.router)  # Kaspi файловая полоса: прайс-лист и привязка (Коммит 11)
 app.include_router(kaspi_api.router)  # Kaspi Shop API: BYO-токен, справочники, импорт (Коммит 12)
-app.include_router(kaspi_write.router)  # Kaspi write-контур: dry-run/commit/rollback + feed (Коммит 13)
+app.include_router(
+    kaspi_write.router
+)  # Kaspi write-контур: dry-run/commit/rollback + feed (Коммит 13)
 app.include_router(sync.router)  # планировщик синхронизации + TG-уведомления (Коммит 15)
-app.include_router(preexport.router)  # проверки перед выгрузкой: EAN/GTIN + чеклист сертификатов (Коммит 17)
+app.include_router(
+    preexport.router
+)  # проверки перед выгрузкой: EAN/GTIN + чеклист сертификатов (Коммит 17)
 
 # ============================================================
 # Статика: раздача скачанных фото

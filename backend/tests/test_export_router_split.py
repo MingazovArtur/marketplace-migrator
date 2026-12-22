@@ -1,8 +1,14 @@
 """Р1: гарантия, что разбиение routers/export.py на пакет не потеряло ни один маршрут.
 
 Импортирует собранный роутер и сверяет таблицу (path, methods) с полным
-списком эндпоинтов монолита (15 маршрутов). Если после рефакторинга
-какой-то декоратор потерялся или путь изменился — тест упадёт.
+списком эндпоинтов монолита. Если после рефакторинга какой-то декоратор
+потерялся или путь изменился — тест упадёт.
+
+R60 (N2/N3 review 21.12): шаблонный стор переехал на канон
+/api/templates/{official,personal}/* (+ PUT-replace с confirm_replace);
+прежние /api/export/{ozon-template,my-templates}/* — legacy-алиасы до
+Sunset 2027-03-22 (заголовки — middleware в main.py), в таблице — обе
+группы: потерять нельзя ни канон, ни алиасы обратной совместимости.
 
 Маршруты собираем через OpenAPI-схему (хелпер served_routes из
 _route_helpers.py) — версионно-стойко для FastAPI/Starlette.
@@ -11,13 +17,30 @@ _route_helpers.py) — версионно-стойко для FastAPI/Starlette.
 from _route_helpers import served_routes
 
 EXPECTED_ROUTES = {
+    # --- R60/N2: канонические пути шаблонного стора ---
+    ("/api/templates/official/upload", "POST"),
+    ("/api/templates/official/list", "GET"),
+    ("/api/templates/official/meta", "GET"),
+    ("/api/templates/official/status", "GET"),
+    ("/api/templates/official/download", "GET"),
+    ("/api/templates/official", "DELETE"),
+    # R60/N3: явный replace общих эталонов (админ)
+    ("/api/templates/official/{platform}/{category}", "PUT"),
+    ("/api/templates/personal/upload", "POST"),
+    ("/api/templates/personal/list", "GET"),
+    ("/api/templates/personal/status", "GET"),
+    ("/api/templates/personal/download", "GET"),
+    ("/api/templates/personal", "DELETE"),
+    # R60/N3: явный replace личных шаблонов
+    ("/api/templates/personal/{platform}/{category}", "PUT"),
+    # --- R60/N2: legacy-алиасы (Sunset 2027-03-22, Deprecation-заголовки) ---
     ("/api/export/ozon-template/upload", "POST"),
     ("/api/export/ozon-template/list", "GET"),
     ("/api/export/ozon-template/meta", "GET"),
     ("/api/export/ozon-template/status", "GET"),
     ("/api/export/ozon-template/download", "GET"),
     ("/api/export/ozon-template", "DELETE"),
-    # R58: личные шаблоны пользователей
+    # R58: личные шаблоны пользователей (legacy-алиас)
     ("/api/export/my-templates/upload", "POST"),
     ("/api/export/my-templates/list", "GET"),
     ("/api/export/my-templates/status", "GET"),

@@ -23,11 +23,15 @@ from fastapi import APIRouter
 
 from routers.export.files import router as files_router
 from routers.export.preview import router as preview_router
+from routers.export.templates import alias_router as templates_alias_router
 from routers.export.templates import router as templates_router
 from routers.export.xlsx import router as xlsx_router
 
 router = APIRouter(prefix="/api", tags=["Export"])
 router.include_router(templates_router)
+router.include_router(
+    templates_alias_router
+)  # R60/N2: legacy /export/*-aliases (Sunset в заголовках)
 router.include_router(files_router)
 router.include_router(preview_router)
 router.include_router(xlsx_router)

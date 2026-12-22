@@ -101,11 +101,16 @@ def _load_index(user_id: int) -> dict[str, dict]:
 
 
 def _save_index(user_id: int, index: dict[str, dict]) -> None:
+    """Атомарная запись индекса (R60/N3): tmp-файл + os.replace.
+
+    Прямая write_text на живом index.json рвала бы его при падении
+    посередине (частичная запись) и оставляла без индекса ВСЁ личное
+    хранилище пользователя. os.replace атомарен на POSIX и Windows."""
     try:
         _dir_for(user_id).mkdir(parents=True, exist_ok=True)
-        _index_path(user_id).write_text(
-            json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        tmp = _index_path(user_id).with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, _index_path(user_id))
     except OSError as e:
         logger.error("Запись личного индекса (user=%s) не удалась: %s", user_id, e)
         raise _storage_unavailable(e, user_id) from e
@@ -192,17 +197,23 @@ def list_user_templates(user_id: int) -> list[dict]:
 # ==================== R59 (M1): квота личных шаблонов ====================
 
 
-def template_usage(user_id: int) -> dict:
+def template_usage(user_id: int, exclude_key: str | None = None) -> dict:
     """Использование квоты: {count, bytes} по index.json + размерам файлов.
 
     Записи индекса без файла не учитываются — тот же критерий, что в
     list_user_templates: «мёртвая» запись (файл стёрт вручную) не должна
     съедать квоту и блокировать новые загрузки.
+
+    exclude_key (R60/N3): ключ «platform::category» замещаемой записи —
+    при replace старый файл будет перезаписан/удалён, его байты не
+    занимают квоту вместе с новым файлом.
     """
     d = _dir_for(user_id)
     count = 0
     total = 0
-    for meta in _load_index(user_id).values():
+    for k, meta in _load_index(user_id).items():
+        if exclude_key and k == exclude_key:
+            continue
         p = d / meta["file"]
         try:
             if p.exists():
@@ -213,7 +224,9 @@ def template_usage(user_id: int) -> dict:
     return {"count": count, "bytes": total}
 
 
-def assert_user_template_quota(user_id: int, incoming_bytes: int) -> dict:
+def assert_user_template_quota(
+    user_id: int, incoming_bytes: int, exclude_key: str | None = None
+) -> dict:
     """Квота личных шаблонов ДО записи файла (находка M1 ревью 21.12).
 
     Rate-limit 10/мин ограничивает скорость загрузок, но не накопление:
@@ -222,9 +235,12 @@ def assert_user_template_quota(user_id: int, incoming_bytes: int) -> dict:
     проверка по index.json + фактическим размерам, превышение → 400
     TEMPLATE_QUOTA_EXCEEDED с деталями {count, bytes, limit}.
 
+    exclude_key (R60/N3): замещаемая запись не считается — replace не
+    должен требовать освободить квоту под то, что сам же и освободит.
+
     Возвращает снапшот использования (нужен логам/тестам).
     """
-    usage = template_usage(user_id)
+    usage = template_usage(user_id, exclude_key=exclude_key)
     count_limit = max(0, int(settings.MAX_USER_TEMPLATES))
     bytes_limit = max(0, int(settings.MAX_USER_TEMPLATES_BYTES))
     incoming = max(0, int(incoming_bytes))
@@ -316,6 +332,73 @@ def save_user_template(
     return meta
 
 
+def replace_user_template(
+    user_id: int,
+    category_name: str,
+    data: bytes,
+    platform: str = "ozon",
+    content_hash: str | None = None,
+) -> dict:
+    """Атомарная замена существующего личного шаблона (R60/N3).
+
+    Вызывающий уже проверил: запись существует, валидна структура,
+    дедуп против других записей пройден, квота посчитана с исключением
+    этой записи. Здесь — только файловая механика: новый файл пишется
+    ДО смены индекса (каталог всегда консистентен «индекс ⊆ файлы»),
+    индекс обновляется атомарно (tmp + os.replace), затем удаляется
+    старый файл. Возвращает НОВЫЕ метаданные записи."""
+    d = _dir_for(user_id)
+    d.mkdir(parents=True, exist_ok=True)
+    pl = (platform or "ozon").lower().strip()
+    cat = (category_name or "").strip() or "Универсальный (все категории)"
+
+    idx = _load_index(user_id)
+    k = _key(pl, cat)
+    if k not in idx:  # регистронезависимый ключ — как в delete
+        k = next((kk for kk in idx if kk.lower() == k.lower()), k)
+    old_fname = idx[k]["file"] if k in idx else None
+
+    fname = f"{pl}_{_slug(cat)}.xlsx"
+    owner = next((o for o, m in idx.items() if m["file"] == fname), None)
+    if owner and owner != k:
+        fname = f"{pl}_{_slug(cat)}_{abs(hash(k)) % 10000}.xlsx"
+
+    try:
+        (d / fname).write_bytes(data)
+    except OSError as e:
+        logger.error("Запись личного шаблона (user=%s) %s: %s", user_id, fname, e)
+        raise _storage_unavailable(e, user_id) from e
+
+    meta = {
+        "platform": pl,
+        "category_name": cat,
+        "file": fname,
+        "uploaded_at": datetime.now().isoformat(timespec="seconds"),
+        "columns": _count_columns(data),
+        "content_hash": content_hash,
+    }
+    idx[k] = meta
+    _save_index(user_id, idx)  # атомарно (tmp + os.replace)
+
+    # старый файл удаляем ПОСЛЕ индекса: сбой между ними оставит мёртвый
+    # файл-орфан (квоту он не ест — не в индексе), но не битый индекс
+    if old_fname and old_fname != fname:
+        try:
+            (d / old_fname).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(
+                "Старый файл личного шаблона (user=%s) %s не удалён: %s",
+                user_id,
+                old_fname,
+                e,
+            )
+    logger.info(
+        f"👤 Личный шаблон [{pl}] ЗАМЕНЁН: user={user_id} '{cat}' → {fname} "
+        f"(колонок: {meta['columns']})"
+    )
+    return meta
+
+
 def delete_user_template(user_id: int, category_name: str, platform: str = "ozon") -> bool:
     idx = _load_index(user_id)
     k = _key(platform, category_name)
@@ -334,6 +417,24 @@ def delete_user_template(user_id: int, category_name: str, platform: str = "ozon
             raise _storage_unavailable(e, user_id) from e
         return True
     return False
+
+
+def get_user_template_exact(
+    user_id: int, category_name: str, platform: str = "ozon"
+) -> dict | None:
+    """ТОЧНАЯ запись индекса по (platform, category), без резолюции-фолбэка.
+
+    Для replace (R60/N3): заменять можно ровно ту запись, которую назвали,
+    а не «универсальный, если точного нет». Ключ регистронезависим —
+    как в delete_user_template."""
+    idx = _load_index(user_id)
+    k = _key(platform, category_name)
+    if k in idx:
+        return idx[k]
+    for kk, meta in idx.items():
+        if kk.lower() == k.lower():
+            return meta
+    return None
 
 
 def read_user_template_file(user_id: int, file_name: str | None) -> bytes | None:

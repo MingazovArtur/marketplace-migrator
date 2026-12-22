@@ -99,6 +99,14 @@ project_export.txt
 /*.xlsx
 /init_test.sql
 
+# R60 (N4 review 22.12): runtime-артефакт celery beat — shelve-файл
+# расписания, пишется при каждом запуске beat в cwd бэкенда. Однажды
+# случайно закоммиченный (0067) файл менялся при каждом локальном прогоне
+# и портил git status; гейт tests/test_repo_hygiene.py держит его вне
+# трекинга в CI.
+backend/celerybeat-schedule
+backend/celerybeat-schedule.*
+
 # Runtime-данные backend: мок-фото, скачанные фото, экспорт-файлы, локальная БД
 backend/photos/
 backend/media/
