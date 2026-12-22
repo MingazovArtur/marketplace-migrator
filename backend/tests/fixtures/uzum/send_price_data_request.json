@@ -1,0 +1,17 @@
+{
+  "productId": 5001,
+  "skuList": [
+    {
+      "skuId": 90001,
+      "fullPrice": 179000,
+      "sellPrice": 149000,
+      "skuTitle": "Футболка oversize / M"
+    },
+    {
+      "skuId": 90002,
+      "fullPrice": 179000,
+      "sellPrice": 149000,
+      "skuTitle": "Футболка oversize / L"
+    }
+  ]
+}

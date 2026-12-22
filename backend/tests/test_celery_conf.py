@@ -25,6 +25,20 @@ def test_beat_retention_entries_present():
     schedule = celery_app.conf.beat_schedule
     assert "purge-kaspi-ops" in schedule
     assert "purge-waitlist" in schedule
+    # Коммит 14: ретеншн Uzum — ledger 180 дн. + телеметрия 90 дн.
+    assert "purge-uzum-ops" in schedule
+    assert "purge-uzum-observations" in schedule
+
+
+def test_uzum_queue_and_routes():
+    """Коммит 14: очередь uzum_api объявлена, write-задача маршрутизируется
+    в неё, ретеншн-чистки — в default (как kaspi-чистки)."""
+    queues = {q.name for q in celery_app.conf.task_queues}
+    assert "uzum_api" in queues
+    routes = celery_app.conf.task_routes
+    assert routes["tasks.uzum_write_commit_task"]["queue"] == "uzum_api"
+    assert routes["tasks.purge_uzum_ops"]["queue"] == "default"
+    assert routes["tasks.purge_uzum_observations"]["queue"] == "default"
 
 
 def test_broker_password_injection():

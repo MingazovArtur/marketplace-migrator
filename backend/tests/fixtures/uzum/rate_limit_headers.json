@@ -1,0 +1,8 @@
+{
+  "X-RateLimit-Remaining": "7",
+  "X-RateLimit-Replenish-Rate": "5",
+  "X-RateLimit-Burst-Capacity": "20",
+  "X-RateLimit-Requested-Tokens": "1",
+  "X-RateLimit-Limit-Per-Day": "5000",
+  "X-RateLimit-Remaining-Per-Day": "4993"
+}

@@ -4,6 +4,7 @@
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -896,4 +897,183 @@ class SyncRun(Base):
     # путь артефакта прайс-листа (media/kaspi/sync/...) для подписанной ссылки
     artifact = Column(String(256), nullable=True)
     tg_sent = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=utcnow, index=True)
+
+
+class UzumCredential(Base):
+    """Ключ продавца Uzum Seller Open API — BYO (Коммит 14, прод-бета).
+
+    Одна строка на пользователя (UNIQUE user_id — по ТЗ Коммита 14):
+    перезапись ключа обновляет строку, история смен — в журнале операций
+    (uzum_write_ops) и логах. Ключ хранится ТОЛЬКО зашифрованным
+    (MultiFernet, services/uzum_credentials.py), наружу — маска
+    «••••1234» (token_last4). Ключ никогда не попадает в URL/логи/аудит/
+    SSE/тикеты: клиент шлёт его заголовком Authorization без Bearer.
+
+    Статусная машина (status):
+      active    — действует (per-user активация: ключ + consent);
+      paused    — выключен (аномалии/руками, пользователь включает сам);
+      edit_denied — первый live-commit получил 403 SKU_UPDATE: ключ
+                  читает, но не пишет (подсказка: выпустить ключ с
+                  разрешением в кабинете «Ключи API»);
+      revoked   — отозван пользователем (DELETE credentials).
+
+    shops_cache_at — когда последний раз снимали список магазинов
+    (GET /v1/shops, кэш 24 ч в Redis); consent_at — момент явного
+    согласия «понимаю, что цены/остатки изменятся в магазине»
+    (первый live-commit, модальное подтверждение в UI).
+    """
+
+    __tablename__ = "uzum_credentials"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_uzum_credentials_user"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # MultiFernet-шифрование: "mf1:<multi-fernet-token>" (см. token_vault)
+    token_enc = Column(String(512), nullable=False)
+    # Маска для UI: последние 4 символа ключа
+    token_last4 = Column(String(8), nullable=False, default="")
+    # Статус ключа: active | paused | edit_denied | revoked
+    status = Column(String(16), nullable=False, default="active", index=True)
+    shops_cache_at = Column(DateTime, nullable=True)
+    # Явный consent на live-изменения (первый commit с consent=true)
+    consent_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class UzumJob(Base):
+    """Write-джоба Uzum: lease/CAS по образцу export_jobs (Коммит 14).
+
+    Поток: preview (status='preview', payload = ops + дифф + guards) →
+    commit (валидация confirm_guards + consent → 'queued', постановка
+    в очередь uzum_api) → воркер claim_job (CAS queued → running,
+    attempt+1, lease_expires_at = now + UZUM_WRITE_LEASE_TTL_SEC) →
+    finish_job (CAS running → done|failed ТОЛЬКО с текущим attempt:
+    опоздавший первый воркер не закрывает джобу поверх перехвата).
+
+    Повторная доставка (task_acks_late) при живом lease завершается
+    no-op; протухший lease (воркер умер после claim) перехватывается
+    одним CAS (WHERE status='running' AND lease_expires_at < now).
+    Событие воронки эмитится ровно один раз — на выигранный finish.
+
+    kind='rollback' — реверс-джоба (старые значения теми же методами,
+    теми же guards); payload.rollback_of ссылается на исходную джобу.
+    """
+
+    __tablename__ = "uzum_jobs"
+    __table_args__ = (
+        Index("ix_uzum_jobs_user_created", "user_id", "created_at"),
+        Index("ix_uzum_jobs_status_created", "status", "created_at"),
+    )
+
+    # id = job_id (стабилен при повторной доставке задачи)
+    id = Column(String(48), primary_key=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    shop_id = Column(BigInteger, nullable=True)
+    # write | rollback
+    kind = Column(String(16), nullable=False, default="write")
+    # preview | queued | running | done | failed
+    status = Column(String(16), nullable=False, default="preview", server_default="preview")
+    # номер доставки, забравшей джобу (токен для finish_job)
+    attempt = Column(Integer, nullable=False, default=0, server_default="0")
+    lease_expires_at = Column(DateTime, nullable=True)
+    # Снапшот preview: {shop_id, ops[], rows[] (old/new/guards), rollback_of?}
+    payload = Column(JSON, nullable=False, default=dict)
+    # Итог воркера: {ok, failed, skipped, blocked, pending}
+    result = Column(JSON, nullable=True)
+    # Санитизированная причина провала (без ключа и тел ответов)
+    error = Column(String(512), nullable=True)
+    created_at = Column(DateTime, default=utcnow, index=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class UzumWriteOp(Base):
+    """Ledger write-операций Uzum (образец kaspi_write_ops, Коммит 14).
+
+    Аудит-цепочка КАЖДОЙ операции, включая skipped/blocked; в error —
+    только санитизированные сообщения (код ошибки Uzum, без ключа и без
+    тел ответов). Идемпотентность:
+    idempotency_key = sha256(user, shop, sku/barcode, field, new_value,
+    body-hash, UTC-день) — дубль → skipped БЕЗ вызова API. Retry: только
+    failed, ≤5 попыток, backoff (next_retry_at). Ретеншн 180 дней
+    (терминальные; pending/failed переживают чистку) — beat-задача
+    tasks.purge_uzum_ops.
+
+    Значения old/new хранятся строками (цены — целые сумы, остатки —
+    целые штуки): old_value — источник для реверс-джобы rollback.
+    """
+
+    __tablename__ = "uzum_write_ops"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_uzum_write_op_idempotency"),
+        Index("ix_uzum_write_ops_user_created", "user_id", "created_at"),
+        Index("ix_uzum_write_ops_job", "job_id"),
+        Index("ix_uzum_write_ops_status", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_id = Column(String(48), nullable=False)
+    # price | stock
+    field = Column(String(8), nullable=False)
+    shop_id = Column(BigInteger, nullable=True)
+    # productId карточки Uzum (int64) — NULL, если в операции не указан
+    product_id = Column(BigInteger, nullable=True)
+    sku_id = Column(BigInteger, nullable=True, index=True)
+    barcode = Column(String(32), nullable=True)
+    # Строковые представления старого/нового значения (для диффа и rollback)
+    old_value = Column(String(64), nullable=True)
+    new_value = Column(String(64), nullable=True)
+    idempotency_key = Column(String(64), nullable=False)
+    # pending | ok | failed | skipped | blocked | rolled_back
+    status = Column(String(16), nullable=False, default="pending")
+    attempts = Column(Integer, nullable=False, default=0)
+    # Подтверждённые продавцом guard'ы (для аудита «что именно подтвердили»)
+    confirmed_guards = Column(JSON, default=list)
+    error = Column(String(512), nullable=True)
+    rolled_back_at = Column(DateTime, nullable=True)
+    next_retry_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class UzumApiObservation(Base):
+    """Телеметрия вызовов Uzum Seller API вместо пробы живым ключом (14.5).
+
+    ТЕОРИЯ ПРОБЫ опровергнута на Kaspi (docs/kaspi-api.md §9): наш ключ —
+    чужие деньги и чужой лимит. Здесь — агрегированная телеметрия от
+    пользователей (BYO): распределение статусов, наблюдаемые бакеты,
+    latency. БЕЗ ключей и БЕЗ ПДн: user_id_hash = sha256(user_id +
+    SECRET_KEY)[:16] (как ip_hash в product_events), тел товаров нет.
+
+    bucket_snapshot — срез адаптивного бакета на момент ответа
+    ({tokens, replenish_rate, burst, daily_limit, daily_remaining}).
+    Ретеншн 90 дней: beat-задача tasks.purge_uzum_observations.
+    """
+
+    __tablename__ = "uzum_api_observations"
+    __table_args__ = (
+        Index("ix_uzum_api_observations_status_created", "status", "created_at"),
+        Index("ix_uzum_api_observations_user", "user_id_hash"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id_hash = Column(String(16), nullable=False, index=True)
+    # endpoint Uzum (например 'GET /v1/shops') — без query и без ключа
+    endpoint = Column(String(64), nullable=False)
+    status = Column(Integer, nullable=False)
+    latency_ms = Column(Integer, nullable=True)
+    bucket_snapshot = Column(JSON, nullable=True)
+    # Классификация ошибки контура (UZUM_TOKEN_INVALID / edit_denied / …)
+    error_code = Column(String(64), nullable=True)
+    # Наш X-Request-Id исходящего запроса — для тикетов и разбора
+    request_id = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utcnow, index=True)

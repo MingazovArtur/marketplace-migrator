@@ -265,6 +265,45 @@ class Settings(BaseSettings):
     # Максимальный размер ответа API (гайд §8: лимит не указан — cap из ТЗ)
     KASPI_API_MAX_RESPONSE_BYTES: int = 2 * 1024 * 1024
 
+    # --- Uzum Seller Open API: BYO-ключ, прод-бета (Коммит 14) ---
+    # Снапшот официальной спеки — docs/uzum-seller-api.md +
+    # docs/uzum-seller-openapi.json (снято 2026-12-22). Интеграция
+    # проверяется контракт-тестами и stub-сервером; живую валидацию
+    # делают пользователи на проде со своими ключами (BYO).
+    # Флаг — kill-switch, а не гейт разработки: выключается мгновенно
+    # при инциденте (runtime-кнопка админа + этот env-флаг как главный
+    # выключатель). По умолчанию ВЫКЛЮЧЕН: ни одного сетевого вызова.
+    UZUM_API_ENABLED: bool = False
+    # Base URL из servers спеки (см. docs/uzum-seller-api.md §2); меняется
+    # только на uzum.uz-домен (whitelist против SSRF в клиенте).
+    UZUM_API_BASE_URL: str = "https://api-seller.uzum.uz/api/seller-openapi"
+    # Шифрование ключей: MultiFernet (действующий + ротация), как у Kaspi.
+    # prod + UZUM_API_ENABLED без ключей = fail-fast (ensure_production_security).
+    UZUM_TOKEN_ENC_KEY: str = ""
+    UZUM_TOKEN_ENC_KEYS: str = ""
+    # Cap ответа и таймаут (SSRF-контур: https-only, без редиректов)
+    UZUM_API_MAX_RESPONSE_BYTES: int = 2 * 1024 * 1024
+    UZUM_API_TIMEOUT_SEC: float = 10.0
+    # Circuit breaker per-user: 5xx → контур закрыт на N секунд
+    UZUM_API_BREAKER_SEC: int = 30
+    # Консервативные стартовые лимиты ДО первых ответов (ТЗ 14.1):
+    # 1 r/s, 500 чтений/день, 200 write-операций/день на пользователя.
+    # После ответов лимиты адаптируются по заголовкам X-RateLimit-*
+    # (docs/uzum-seller-api.md §8); корректировка дефолтов — Коммит 14.1
+    # по агрегированной телеметрии (не поднимаем до этого).
+    UZUM_API_RPS_START: float = 1.0
+    UZUM_API_READS_PER_DAY: int = 500
+    UZUM_API_WRITES_PER_DAY: int = 200
+    # Lease write-джоб (по образцу EXPORT_LEASE_TTL_SEC): TTL обязан быть
+    # БОЛЬШЕ p99 выполнения батча (обоснование и замер — docs §27.7).
+    UZUM_WRITE_LEASE_TTL_SEC: int = 900
+    # Guard: подтверждаемое отклонение цены (>30% от текущей в магазине)
+    UZUM_MAX_PRICE_CHANGE_PCT: float = 30.0
+    # Максимум операций в одной write-джобе (как MAX_WRITE_PRODUCTS Kaspi)
+    UZUM_WRITE_MAX_OPS: int = 200
+    # Размер батча POST /v2/fbs/sku/stocks (сколько SKU за один запрос)
+    UZUM_WRITE_STOCK_BATCH: int = 100
+
     # --- Telegram-бот уведомлений (Коммит 15) ---
     # Токен бота из @BotFather. Пусто — уведомления только в журнал
     # (services/notifications.py честно деградирует, бизнес-операции не страдают).
@@ -530,6 +569,18 @@ def ensure_production_security(s: "Settings | None" = None) -> None:
             'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" '
             "и задайте KASPI_TOKEN_ENC_KEY в .env (старые ключи — в "
             "KASPI_TOKEN_ENC_KEYS через запятую), либо выключите KASPI_API_ENABLED."
+        )
+
+    # Коммит 14: тот же fail-fast для ключей Uzum Seller Open API — гейт
+    # только на старте HTTP (migrate/celery живут, см. R50 выше)
+    if cfg.UZUM_API_ENABLED and not (cfg.UZUM_TOKEN_ENC_KEY or cfg.UZUM_TOKEN_ENC_KEYS):
+        raise RuntimeError(
+            "ENVIRONMENT=production с UZUM_API_ENABLED=true, но не заданы "
+            "UZUM_TOKEN_ENC_KEY/UZUM_TOKEN_ENC_KEYS — ключи продавцов Uzum "
+            "нельзя хранить без шифрования. Сгенерируйте ключ: "
+            'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" '
+            "и задайте UZUM_TOKEN_ENC_KEY в .env (старые ключи — в "
+            "UZUM_TOKEN_ENC_KEYS через запятую), либо выключите UZUM_API_ENABLED."
         )
 
     local = is_local_deployment(cfg)

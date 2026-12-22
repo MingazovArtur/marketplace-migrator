@@ -281,6 +281,41 @@ services:
     cpus: 0.5
     networks: [internal]
 
+  # Коммит 14: воркер очереди uzum_api — write-джобы Uzum Seller Open API
+  # (цены/остатки, lease/CAS). concurrency 1 (ТЗ 14.3): по одному батчу.
+  celery_uzum:
+    image: marketplace_backend_prod:latest
+    pull_policy: never
+    restart: unless-stopped
+    command: >
+      celery -A celery_app worker
+      --loglevel=info
+      --concurrency=1
+      --prefetch-multiplier=1
+      -Q uzum_api
+      -n uzum_worker@%h
+    env_file:
+      - .env
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      SECRET_KEY: ${SECRET_KEY:-${JWT_SECRET}}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-${REDIS_URL}}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-${REDIS_URL}}
+    volumes:
+      - media:/app/media
+      - ozon_templates:/app/templates/ozon
+      - user_templates:/app/templates/users
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 1024m
+    memswap_limit: 1536m
+    cpus: 0.5
+    networks: [internal]
+
   # Коммит 15: celery-beat — тик синхронизации (06:00 МСК, beat_schedule).
   celery_beat:
     image: marketplace_backend_prod:latest

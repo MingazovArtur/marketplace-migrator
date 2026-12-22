@@ -16,6 +16,7 @@ const NAV = [
   { to: '/templates', label: 'Шаблоны', icon: 'template' }, // ✅ управление эталонами Ozon
   { to: '/history', label: 'История', icon: 'history' },
   { to: '/analytics', label: 'Аналитика', icon: 'report' }, // заполненность/категории/правки
+  { to: '/uzum-api', label: 'Uzum API', icon: 'report' }, // Коммит 14: цены/остатки Uzum (бета)
 ];
 
 // Разделы только для админа, вставляются сразу после «Спецификаций»:

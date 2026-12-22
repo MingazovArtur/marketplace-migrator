@@ -54,6 +54,8 @@ from routers import (
     sync,  # /api/sync/* — планировщик синхронизации + TG (Коммит 15)
     templates,
     tnved,
+    uzum_api,  # /api/uzum-api/* — Seller Open API: BYO-ключ (Коммит 14, бета)
+    uzum_write,  # /api/uzum-write/* — цены/остатки через API (Коммит 14)
     variants,
 )
 from routers import (
@@ -361,6 +363,8 @@ app.include_router(kaspi_api.router)  # Kaspi Shop API: BYO-токен, спра
 app.include_router(
     kaspi_write.router
 )  # Kaspi write-контур: dry-run/commit/rollback + feed (Коммит 13)
+app.include_router(uzum_api.router)  # Uzum Seller API: BYO-ключ + диагностика (Коммит 14, бета)
+app.include_router(uzum_write.router)  # Uzum write-контур: цены/остатки, dry-run по умолчанию (Коммит 14)
 app.include_router(sync.router)  # планировщик синхронизации + TG-уведомления (Коммит 15)
 app.include_router(
     preexport.router

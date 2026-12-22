@@ -86,6 +86,14 @@ SERVER_EVENTS = frozenset(
         # статусов документов (сколько пользователей готовит документы)
         "preexport_check_run",
         "cert_status_set",
+        # Uzum Seller Open API write-контур (Коммит 14): dry-run → commit →
+        # итог воркера (ok/fail — ровно один, на выигранный finish по
+        # attempt) → rollback (создание реверс-джобы)
+        "uzum_write_dryrun",
+        "uzum_write_commit",
+        "uzum_write_ok",
+        "uzum_write_fail",
+        "uzum_write_rollback",
     }
 )
 

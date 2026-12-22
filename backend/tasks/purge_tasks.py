@@ -72,3 +72,46 @@ def purge_waitlist() -> int:
     removed = purge_stale()
     logger.info("purge_waitlist: удалено подписок: %d", removed)
     return removed
+
+
+@celery_app.task(
+    name="tasks.purge_uzum_ops",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_backoff_max=600,
+    retry_jitter=True,
+    max_retries=3,
+    acks_late=True,
+)
+def purge_uzum_ops() -> int:
+    """Ретеншн ledger'а Uzum write-операций: терминальные старше 180 дн.
+
+    Коммит 14 (образец Коммита 15.1): pending/failed никогда не удаляются
+    — см. services/uzum_write.py::purge_old_ops.
+    """
+    from services import uzum_write
+
+    removed = uzum_write.purge_old_ops()
+    logger.info("purge_uzum_ops: удалено терминальных операций: %d", removed)
+    return removed
+
+
+@celery_app.task(
+    name="tasks.purge_uzum_observations",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_backoff_max=600,
+    retry_jitter=True,
+    max_retries=3,
+    acks_late=True,
+)
+def purge_uzum_observations() -> int:
+    """Ретеншн телеметрии Uzum API: наблюдения старше 90 дней (ТЗ 14.5).
+
+    Без ключей и ПДн, но вечное хранение не нужно — 152-ФЗ баланс.
+    """
+    from services import uzum_telemetry
+
+    removed = uzum_telemetry.purge_old_observations()
+    logger.info("purge_uzum_observations: удалено наблюдений: %d", removed)
+    return removed

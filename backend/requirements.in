@@ -54,7 +54,13 @@ python-jose[cryptography]>=3.5.0  # JWT (аудит R51-9: 3.3/3.4 — CVE-2024-
 # JWT строго HS256 и ECDSA-пути недостижимы, но пин снимет риск при смене алгоритмов
 ecdsa>=0.19.0
 bcrypt>=5.0.0                     # хэширование паролей
-cryptography>=50.0.2              # Fernet для ключей маркетплейсов (core/crypto.py)
+cryptography>=50.0.2              # Fernet/MultiFernet для ключей маркетплейсов
+                                  # (core/crypto.py + services/token_vault.py)
+
+# ===== Контракт-тесты Uzum Seller Open API (Коммит 14) =====
+# jsonschema: исходящие тела set_prices/set_stocks валидируются против
+# закоммиченного снапшота официальной спеки docs/uzum-seller-openapi.json
+jsonschema>=4.23.0
 
 # ===== Rate limiting =====
 slowapi>=0.1.9                    # limits подтянется транзитивно

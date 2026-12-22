@@ -291,12 +291,7 @@ def admin_sync(
             .limit(limit)
             .all()
         )
-        runs = (
-            db.query(SyncRun)
-            .order_by(SyncRun.id.desc())
-            .limit(limit)
-            .all()
-        )
+        runs = db.query(SyncRun).order_by(SyncRun.id.desc()).limit(limit).all()
         return {
             "success": True,
             "settings": [
@@ -324,3 +319,67 @@ def admin_sync(
                 for r in runs
             ],
         }
+
+
+# ---------------------------------------------------------------------------
+# Uzum Seller Open API (Коммит 14): телеметрия + kill-switch
+# ---------------------------------------------------------------------------
+
+
+class UzumKillSwitchRequest(BaseModel):
+    """Runtime kill-switch: выключить/включить контур мгновенно (14.1/14.5)."""
+
+    enabled: bool
+
+
+@router.get("/uzum-api")
+def admin_uzum_api(current_user: User = Depends(get_current_admin_user)):
+    """Телеметрия контура вместо пробы живым ключом (ТЗ 14.5).
+
+    Распределение 401/403/429/5xx, наблюдаемые bucket/burst/replenish/
+    daily, p95 latency, доля edit_denied — БЕЗ ключей и ПДн
+    (user_id_hash, ретеншн 90 дней). Кнопка «выключить флаг» — рядом.
+    """
+    from services import uzum_api_client, uzum_telemetry
+
+    return {
+        "success": True,
+        "flag_enabled": uzum_api_client.settings.UZUM_API_ENABLED,
+        "kill_switch_active": uzum_api_client.kill_switch_active(),
+        "telemetry": uzum_telemetry.admin_summary(),
+    }
+
+
+@router.post("/uzum-api/kill-switch")
+def admin_uzum_kill_switch(
+    body: UzumKillSwitchRequest,
+    request: Request,
+    current_user: User = Depends(get_current_admin_user),
+):
+    """Мгновенно погасить/включить контур Uzum API (runtime, без рестарта).
+
+    env-флаг UZUM_API_ENABLED остаётся главным выключателем (404 на
+    выключенном контуре); kill-switch — аварийная кнопка «выключить
+    сейчас» при инциденте (503 UZUM_API_KILLED). Действие журналируется.
+    """
+    from services import uzum_api_client
+
+    if body.enabled:
+        uzum_api_client.kill_switch_off()
+        action = "uzum_kill_switch_off"
+    else:
+        uzum_api_client.kill_switch_on()
+        action = "uzum_kill_switch_on"
+    log_access(
+        user_id=current_user.id,
+        username=current_user.username,
+        action=action,
+        ip=get_client_ip(request),
+        user_agent=f"admin kill-switch: enabled={body.enabled}",
+    )
+    logger.warning("🎛 ADMIN UZUM KILL-SWITCH: user=%s enabled=%s", current_user.id, body.enabled)
+    return {
+        "success": True,
+        "flag_enabled": uzum_api_client.settings.UZUM_API_ENABLED,
+        "kill_switch_active": uzum_api_client.kill_switch_active(),
+    }

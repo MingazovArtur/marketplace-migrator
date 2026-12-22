@@ -1,0 +1,16 @@
+{
+  "skuAmountList": [
+    {
+      "barcode": "4780123456789",
+      "amount": 10,
+      "skuId": 90001,
+      "skuTitle": "Футболка oversize / M",
+      "productTitle": "Футболка oversize unisex"
+    },
+    {
+      "barcode": "4780123456796",
+      "amount": 7,
+      "skuId": 90002
+    }
+  ]
+}

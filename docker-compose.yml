@@ -255,6 +255,34 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Коммит 14: воркер очереди uzum_api — write-джобы Uzum Seller Open API
+  # (цены/остатки, lease/CAS). concurrency 1 (ТЗ 14.3): по одному батчу,
+  # пейсинг адаптивного бакета не рвётся параллельными воркерами. При
+  # UZUM_API_ENABLED=false воркер просто простаивает (задач нет).
+  celery_uzum_worker:
+    image: marketplace_backend:latest
+    pull_policy: never
+    container_name: marketplace_celery_uzum
+    command: celery -A celery_app worker --loglevel=info --pool=solo -Q uzum_api -n uzum_worker@%h
+    volumes:
+      - ./backend:/app
+      - media:/app/media
+      - ozon_templates:/app/templates/ozon
+      - user_templates:/app/templates/users
+    env_file:
+      - .env
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      backend:
+        condition: service_started
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   # Коммит 15: celery-beat — расписание тика синхронизации (06:00 МСК).
   # Без этого сервиса beat_schedule не выполняется (тик можно дёрнуть
   # руками: docker compose exec backend python -c

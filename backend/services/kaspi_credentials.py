@@ -21,38 +21,22 @@ legacy-plaintext не поддерживаем: таблица новая, ко�
 
 import logging
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
-
 from core.config import settings
 from core.exceptions import AppException
 from core.time import utcnow
 from database.models import KaspiCredential
 from database.session import SessionLocal
+from services import token_vault
 
 logger = logging.getLogger(__name__)
 
-_PREFIX = "mf1:"
+# Коммит 14: криптография вынесена в services/token_vault.py (переиспользован
+# контуром Uzum); здесь — только kaspi-обвязка: имена ключей и коды ошибок.
 
 
 def _load_keys() -> list[bytes]:
-    """Список Fernet-ключей: KASPI_TOKEN_ENC_KEYS (все) + KASPI_TOKEN_ENC_KEY.
-
-    Первый ключ — ДЕЙСТВУЮЩИЙ (шифрование); остальные — только расшифровка
-    (ротация). Дубликаты и пустые значения выкидываем, порядок сохраняем.
-    """
-    raw_list = [k.strip() for k in (settings.KASPI_TOKEN_ENC_KEYS or "").split(",")]
-    single = (settings.KASPI_TOKEN_ENC_KEY or "").strip()
-    ordered = []
-    for key in ([single] if single else []) + [k for k in raw_list if k]:
-        if key not in ordered:
-            ordered.append(key)
-    keys = []
-    for key in ordered:
-        try:
-            keys.append(key.encode("ascii"))
-        except UnicodeEncodeError:
-            logger.warning("kaspi_credentials: не-ASCII ключ шифрования пропущен")
-    return keys
+    """Список Fernet-ключей Kaspi (шифрование + ротация) — token_vault."""
+    return token_vault.load_keys(settings.KASPI_TOKEN_ENC_KEY, settings.KASPI_TOKEN_ENC_KEYS)
 
 
 def encrypt_token(token: str) -> str:
@@ -68,28 +52,20 @@ def encrypt_token(token: str) -> str:
             status_code=503,
             error_code="KASPI_VAULT_UNCONFIGURED",
         )
-    mf = MultiFernet([Fernet(k) for k in keys])
-    return _PREFIX + mf.encrypt(token.encode("utf-8")).decode("ascii")
+    return token_vault.encrypt(token, keys)
 
 
 def decrypt_token(token_enc: str) -> str:
     """Расшифровать токен. Подмена/порча → ValueError (падаем громко)."""
-    if not token_enc or not token_enc.startswith(_PREFIX):
-        raise ValueError("Токен Kaspi хранится в неизвестном формате — перезадайте его")
     keys = _load_keys()
     if not keys:
         raise ValueError("Ключи шифрования токенов не настроены — нельзя расшифровать")
-    mf = MultiFernet([Fernet(k) for k in keys])
-    try:
-        return mf.decrypt(token_enc[len(_PREFIX) :].encode("ascii")).decode("utf-8")
-    except InvalidToken as e:
-        raise ValueError("Не удалось расшифровать токен Kaspi (ключи сменились?)") from e
+    return token_vault.decrypt(token_enc, keys)
 
 
 def mask_token(token: str) -> str:
     """Маска для UI: «••••1234». Сам токен наружу не выходит."""
-    tail = (token or "")[-4:]
-    return f"••••{tail}" if tail else "••••"
+    return token_vault.mask_token(token)
 
 
 # ==================== CRUD (sync SessionLocal — celery/роутеры через to_thread) ====================

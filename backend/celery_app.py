@@ -47,9 +47,11 @@ celery_app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     # Выделенные очереди: default (миграции, фото), specs (долгая загрузка
-    # спеков площадок — 30+ минут на Ozon), xlsx_export (тяжёлый openpyxl)
-    # и kaspi_api (сетевые вызовы к Kaspi Shop API: импорт + поллинг
-    # модерации — изолируем от миграций, Коммит 12).
+    # спеков площадок — 30+ минут на Ozon), xlsx_export (тяжёлый openpyxl),
+    # kaspi_api (сетевые вызовы к Kaspi Shop API: импорт + поллинг
+    # модерации — изолируем от миграций, Коммит 12) и uzum_api
+    # (Коммит 14: write-джобы Uzum Seller Open API — сетевые вызовы к
+    # Uzum, concurrency 1, изолированы от миграций/экспортов).
     # Спеки идут в отдельный воркер, чтобы миграции не стояли за ними в
     # общей очереди pool=solo (иначе миграция «зависает на 0%» на полчаса).
     task_default_queue="default",
@@ -58,6 +60,7 @@ celery_app.conf.update(
         Queue("specs", routing_key="specs"),
         Queue("xlsx_export", routing_key="xlsx_export"),
         Queue("kaspi_api", routing_key="kaspi_api"),
+        Queue("uzum_api", routing_key="uzum_api"),
     ),
     task_routes={
         "tasks.refresh_specs_task": {
@@ -76,6 +79,11 @@ celery_app.conf.update(
             "queue": "kaspi_api",
             "routing_key": "kaspi_api",
         },
+        # Коммит 14: write-джобы Uzum — отдельная очередь (concurrency 1)
+        "tasks.uzum_write_commit_task": {
+            "queue": "uzum_api",
+            "routing_key": "uzum_api",
+        },
         "tasks.sync_tick": {
             "queue": "default",
             "routing_key": "default",
@@ -87,6 +95,16 @@ celery_app.conf.update(
             "routing_key": "default",
         },
         "tasks.purge_waitlist": {
+            "queue": "default",
+            "routing_key": "default",
+        },
+        # Коммит 14: ретеншн ledger'а uzum_write_ops (180 дн.) и телеметрии
+        # uzum_api_observations (90 дн.) — лёгкие DELETE, очередь default
+        "tasks.purge_uzum_ops": {
+            "queue": "default",
+            "routing_key": "default",
+        },
+        "tasks.purge_uzum_observations": {
             "queue": "default",
             "routing_key": "default",
         },
@@ -112,6 +130,16 @@ celery_app.conf.update(
         "purge-waitlist": {
             "task": "tasks.purge_waitlist",
             "schedule": crontab(hour=3, minute=20),
+        },
+        # Коммит 14: те же слоты ретеншна для Uzum (одна задача — один слот,
+        # разнесены с остальными чистками)
+        "purge-uzum-ops": {
+            "task": "tasks.purge_uzum_ops",
+            "schedule": crontab(hour=3, minute=25),
+        },
+        "purge-uzum-observations": {
+            "task": "tasks.purge_uzum_observations",
+            "schedule": crontab(hour=3, minute=35),
         },
     },
 )

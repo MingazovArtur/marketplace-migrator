@@ -1079,7 +1079,10 @@ Redis (noeviction при 150 МБ пишет отказ — виден в лог
 
 Формат записи: допущение → почему принято → как закреплено в коде/тестах.
 Статус всех записей — «принято» (пересматривается при смене шаблона Uzum
-или появлении Seller Open API, Коммит 14).
+или появлении Seller Open API, Коммит 14). Коммит 14 реализован (22.12,
+§27): спека снята, write-канал цен/остатков доступен в бете; отклонения
+§15 остаются в силе до live-валидации пользователями (первые тикеты/
+телеметрия → Коммит 14.1).
 
 ### №1. Эталон шаблона снят не из кабинета seller.uzum.uz
 
@@ -2268,3 +2271,168 @@ finish отклонён, TTL читается из настроек. R60/N2+N3+N
 синхронности: посадочная для каждой поддержанной площадки, страницы
 без поддержки запрещены; прежние инварианты 16.1 проверяются динамически
 по матрице).
+
+## 27. Uzum Seller Open API: BYO-ключ, прод-бета (Коммит 14, 22.12)
+
+Гейт входа выполнен: снята официальная спека (docs/uzum-seller-api.md —
+выжимка + docs/uzum-seller-openapi.json — снапшот, sha256
+`02c0c6e0…63c78f`, снято 2026-12-22; фикстуры tests/fixtures/uzum/*.json,
+derived from schema). Гейт «первый пользовательский seller-токен» СНЯТ:
+интеграция строится по спеке, проверяется контракт-тестами и локальным
+stub-сервером, живую валидацию делают пользователи на проде со своими
+ключами (BYO). Наша задача — сделать это безопасным.
+
+### 27.1 Release-posture: бета, opt-in, kill-switch
+
+- **UZUM_API_ENABLED=False (дефолт) — kill-switch, а не гейт разработки.**
+  Выключается мгновенно при инциденте: runtime-кнопка админа (Redis-ключ
+  `uzum:api:kill`, 503 UZUM_API_KILLED без рестарта) + env-флаг как
+  главный выключатель (404 UZUM_API_DISABLED). Гейт в каждом методе
+  клиента и каждого эндпоинта, включая отложенные celery-задачи.
+- **UI-бейдж «Бета»**: интеграция проверена контракт-тестами по официальной
+  спеке; живые ключи пользователей; ссылка на поддержку с шаблоном тикета
+  (время+TZ, метод, URL без ключа, статус, X-Request-Id, shopId).
+- **Dry-run по умолчанию.** Live-commit = просмотренный preview +
+  `confirm_guards[]` (per-item) + явный consent «понимаю, что цены/остатки
+  изменятся в магазине»; consent_at фиксируется на первом live-commit
+  (модальное подтверждение в UI). Повторный commit той же джобы — 409
+  UZUM_WRITE_STATE (идемпотентность ledger).
+- **Консервативные стартовые лимиты** до первых ответов: 1 r/s
+  (UZUM_API_RPS_START), 500 чтений/день (UZUM_API_READS_PER_DAY), 200
+  write-операций/день (UZUM_API_WRITES_PER_DAY) на пользователя; после
+  ответов лимиты адаптируются по заголовкам (ниже). Дефолты НЕ поднимаем
+  до Коммита 14.1.
+- **Квота до Коммита 9**: stopgap UZUM_FREE_SKU_PER_MONTH=50 через
+  export_quota items-дедуп (платформа 'uzum'; item id — детерминированный
+  int32-хеш uzum skuId: колонка квоты Integer, skuId Uzum — int64).
+- Прод + UZUM_API_ENABLED без ключей шифрования → fail-fast на старте
+  HTTP (ensure_production_security, migrate/celery живут — R50).
+
+### 27.2 Credentials и самодиагностика (ключ проверяет сам пользователь)
+
+- `uzum_credentials`: UNIQUE user_id (одна строка на пользователя, ТЗ),
+  token_encrypted (MultiFernet mf1: — общий сервис token_vault.py,
+  выделен из kaspi_credentials при появлении второго потребителя),
+  token_last4 (маска «••••1234»), shops_cache_at, status
+  (active|paused|edit_denied|revoked), consent_at, last_used_at.
+- `POST /api/uzum-api/credentials` (5/мин): ключ → живой GET /v1/shops →
+  200: сохраняем + кэш магазинов; 401 → «заголовок Authorization
+  отсутствует/пуст — проверьте ключ»; 403 → «ключ не имеет доступа к
+  магазинам». GET — маска+статусы; DELETE — revoke + чистка кэшей.
+- `POST /api/uzum-api/diagnostics` (10/мин): shops + stocks(page=0,size=1)
+  + products(page=0,size=1) — только чтения; masked-отчёт {shops,
+  stocks_ok, products_ok, latency_ms, request_ids} + подсказки 401/403.
+- Ключ — ТОЛЬКО заголовок Authorization без Bearer (спека §1): никогда в
+  URL/логах/аудите/SSE/тикетах (тесты TokenHygiene).
+- **Edit-permission не угадываем**: 403 SKU_UPDATE на live-commit → джоба
+  останавливается, ключ → edit_denied, тост «выпустите ключ с разрешением
+  в кабинете „Ключи API“». Чтение при edit_denied остаётся доступным.
+
+### 27.3 Клиент: строго по спеке + адаптивные лимиты
+
+Методы (все — по снятой спеке, deprecated GET /v2/fbs/sku/stocks НЕ
+используется — контракт-тест): shops (кэш 24 ч), products (page/size
+обязательны, пагинация до конца, кэш SKU 1 ч), stocks v3 (кэш 15 мин),
+set_prices (POST /v1/product/{shopId}/sendPriceData, SendPriceData),
+set_stocks (POST /v2/fbs/sku/stocks, SkuStockUpdateApiRequestDto).
+
+- **Адаптивный token-bucket**: после КАЖДОГО ответа читаем X-RateLimit-
+  Remaining / Replenish-Rate / Burst-Capacity / Requested-Tokens /
+  Limit-Per-Day / Remaining-Per-Day (описаны в components/headers спеки),
+  состояние per-user в Redis (`uzum:api:bucket:{user}`). Пейсинг 1/rate:
+  до первых ответов — UZUM_API_RPS_START, после — наблюдаемый
+  Replenish-Rate. 429 — пауза до пополнения (<= 3 повторов в wait-режиме
+  воркера/диагностики). Дневной бюджет: свой счётчик + наблюдаемый
+  Remaining-Per-Day=0 → 429 UZUM_API_DAILY.
+- **SSRF-контур**: https-only, whitelist uzum.uz-доменов
+  (UZUM_API_BASE_URL), follow_redirects=False, таймаут 10 с, cap ответа
+  2 МБ. X-Request-Id (контекст HTTP-запроса или uuid) — в заголовке,
+  телеметрии, логах и шаблоне тикета.
+- **Breaker 5xx — 30 с per-user** (`uzum:api:cb:{user}`); деградация →
+  503 UZUM_API_CB/UNAVAILABLE + честный текст «файловая полоса .xlsm
+  работает» (GET /api/export/xlsx/uzum, Коммит 10).
+- **Очередь uzum_api, concurrency 1** (worker в обоих compose) — пейсинг
+  бакета не рвётся параллельными воркерами; джобы — lease/CAS по образцу
+  export_jobs (см. 27.4).
+
+### 27.4 Write-контур: ledger, dry-run, guards, rollback
+
+- **uzum_jobs** (lease/CAS как export_jobs R60): preview → queued (commit)
+  → running (claim: attempt+1, lease=now+UZUM_WRITE_LEASE_TTL_SEC) →
+  done|failed. Протухший lease перехватывается одним CAS (воркер умер
+  после claim); finish — только с текущим attempt: опоздавший воркер не
+  закрывает джобу поверх перехвата, событие воронки uzum_write_ok/fail —
+  ровно одно, на выигранный finish.
+- **uzum_write_ops** (образец kaspi_write_ops): idempotency_key =
+  sha256(user, shop, sku/barcode, field, new_value, body-hash, UTC-день);
+  дубль → skipped БЕЗ вызова; retry только failed ≤5 с backoff (5 мин ×2);
+  ретеншн 180 дней, beat tasks.purge_uzum_ops 03:25; в error — только код
+  ошибки и краткий текст, БЕЗ ключа и тел ответов. Аудит ВСЕХ операций,
+  включая skipped/blocked.
+- **Guards** (границы — из спеки): blocking BAD_PRICE (целые сумы
+  1..999999000), BAD_AMOUNT (>=0, int32); non-confirmable BARCODE_MISSING
+  / BARCODE_DUPLICATE / BARCODE_FOREIGN (принадлежит магазину ключа) /
+  SKU_NOT_FOUND / SKU_PRODUCT_MISMATCH; confirmable PRICE_DEVIATION
+  (>UZUM_MAX_PRICE_CHANGE_PCT=30% от текущей цены, per-item confirm_id).
+  Edit-permission — не guard: 403 на commit → edit_denied (27.2).
+- **Rollback через API возможен**: реверс-джоба (kind=rollback,
+  rollback_of) отправляет СТАРЫЕ значения теми же методами с теми же
+  guards (отклонение >30% подтверждается и в обратную сторону); старое
+  значение неизвестно → честный отказ с инструкцией (refused[]). После
+  успешного отката исходные ok-операции получают rolled_back_at.
+- Preview: дифф old→new из кэшей клиента (SKU 1 ч / остатки 15 мин),
+  commit старые значения НЕ пересчитывает («bypass при commit»).
+- Per-user лок SET NX EX 300 на commit/retry (409 UZUM_WRITE_BUSY).
+
+### 27.5 Телеметрия вместо пробы + петля настройки
+
+- `uzum_api_observations`: user_id_hash (sha256+SECRET_KEY, без PII),
+  endpoint, status, latency_ms, bucket_snapshot, error_code, request_id;
+  ретеншн 90 дней (beat tasks.purge_uzum_observations 03:35).
+- Админ-панель «Uzum API» (GET /api/admin/uzum-api): распределение
+  401/403/429/5xx, наблюдаемые бакеты, p95 latency, доля edit_denied;
+  кнопка kill-switch (POST /api/admin/uzum-api/kill-switch, действие в
+  access_logs).
+- **Коммит 14.1** (через 2 недели прод-данных): стартовые лимиты и
+  батч-размеры корректируются по агрегированной телеметрии — запись
+  замеров с датой сюда; до этого консервативные дефолты не поднимаем.
+- Feedback-loop: шаблон тикета в UI ошибок (buildFeedbackTicket);
+  еженедельный разбор первых 10 тикетов → фиксы/тексты.
+
+### 27.6 Тесты без живого токена (все зелёные)
+
+- **Контракт-тесты** (tests/test_uzum_contract.py): исходящие тела
+  set_prices/set_stocks валидируются jsonschema против закоммиченной
+  спеки (SendPriceData/NewPriceSku/SkuStockUpdateApiRequestDto/
+  RestSellerSkuFbsAmountDto; $ref '#/components/schemas/*' разворачиваются
+  резолвером); фикстуры валидны по тем же схемам; факты спеки (auth без
+  Bearer, page/size обязательны, v2 GET deprecated, границы цен,
+  barcode+amount required); deprecated v2 GET не вызывается.
+- **Stub-сервер** (httpx.MockTransport в юнит-тестах и e2e): адаптивный
+  бакет, пауза по replenish, дневной бюджет, breaker, деградация, 401/403/
+  429/5xx, ноль write при dry-run и диагностике, гигиена ключа.
+- **Юнит** (guards/ledger/lease/квота/rollback) + **e2e** (полный флоу на
+  TestClient: credentials → диагностика → preview → commit → воркер →
+  rollback → kill-switch → админ). jsonschema добавлен в requirements.in
+  (лок requirements.txt перегенерирован).
+- Живой E2E не требуется: прод-валидация пользователями через
+  diagnostics + dry-run + feedback-loop.
+
+### 27.7 Lease TTL: обоснование (замер по образцу §26.4)
+
+UZUM_WRITE_LEASE_TTL_SEC=900 (как EXPORT_LEASE_TTL_SEC). Оценка p99
+выполнения write-батча: максимум UZUM_WRITE_MAX_OPS=200 операций = 2
+чанка остатков (UZUM_WRITE_STOCK_BATCH=100) + N карточек цен, при
+худшем консервативном пейсинге 1 r/s ≈ 200 сетевых слотов ≈ 200 с + паузы
+429 (<= 30 с каждая) и ретраи (<= 3 × ожидание пополнения) — верхняя
+граница порядка 300–400 с. TTL 900 с покрывает её с запасом > 2×; живой
+воркер не теряет lease, heartbeat не нужен. Замер уточняется телеметрией
+в Коммите 14.1 (latency_ms по endpoint'ам); при наблюдаемом p99 батча >
+600 с — поднимаем TTL, не пейсинг.
+
+### 27.8 Открытые вопросы (не выдумывать — docs/uzum-seller-api.md §10)
+
+Семантика fullPrice/sellPrice (скидки) в спеке не описана — шлём
+fullPrice = sellPrice, если не указано иное; часовой пояс *-Per-Day не
+указан — считаем по своим UTC-счётчикам до телеметрии; оба пункта
+уточняются по тикетам/телеметрии в 14.1.

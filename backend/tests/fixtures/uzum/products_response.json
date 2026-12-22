@@ -1,0 +1,34 @@
+{
+  "productList": [
+    {
+      "productId": 5001,
+      "title": "Футболка oversize unisex",
+      "category": "Одежда/Футболки",
+      "skuList": [
+        {
+          "skuId": 90001,
+          "skuTitle": "Футболка oversize / M",
+          "skuFullTitle": "Футболка oversize unisex, размер M, чёрный",
+          "productTitle": "Футболка oversize unisex",
+          "barcode": 4780123456789,
+          "price": 149000,
+          "quantityActive": 12,
+          "quantityFbs": 8,
+          "article": "TSO-M",
+          "ikpu": "6109100000000"
+        },
+        {
+          "skuId": 90002,
+          "skuTitle": "Футболка oversize / L",
+          "productTitle": "Футболка oversize unisex",
+          "barcode": 4780123456796,
+          "price": 149000,
+          "quantityFbs": 5
+        }
+      ],
+      "quantityActive": 17,
+      "quantityFbs": 13
+    }
+  ],
+  "totalProductsAmount": 1
+}

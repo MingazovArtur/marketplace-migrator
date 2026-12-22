@@ -6,6 +6,7 @@ import { PLATFORMS } from '../utils/platformUtils';
 /* Коммит 7 (I4): воронка публичного превью — отдельная секция админки
  * (загрузка/обновление независимо от остальной страницы). */
 import FunnelSection from '../components/admin/FunnelSection';
+import UzumApiSection from '../components/admin/UzumApiSection'; // Коммит 14: телеметрия + kill-switch
 
 /* Админ-панель: пользователи, статистика сервиса, журнал доступа.
  * Маршрут /admin доступен только роли admin (проверка и в App.jsx,
@@ -180,6 +181,7 @@ const AdminPage = ({ user, onNotify }) => {
           )}
 
           {/* ==== Воронка публичного демо (Коммит 7, I4) ==== */}
+          <UzumApiSection onNotify={onNotify} />
           <FunnelSection />
 
           {/* ==== Пользователи ==== */}
