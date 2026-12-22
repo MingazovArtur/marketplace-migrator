@@ -291,6 +291,17 @@ class Settings(BaseSettings):
     MAX_USER_TEMPLATES: int = 50
     MAX_USER_TEMPLATES_BYTES: int = 200 * 1024 * 1024  # 209715200
 
+    # --- Lease зависших running-джоб экспорта (R60, ТЗ 21.1) ---
+    # Сколько повторная доставка готова считать running-джобу «у живого
+    # воркера»: claim ставит lease_expires_at = now + TTL; по истечении
+    # джоба может быть перехвачена одним CAS (см. services/export_jobs.py).
+    # TTL обязан быть БОЛЬШЕ p99 генерации (замер — docs/engineering.md
+    # §26.4: ~1-2,5 с на 2 000 синтетических товаров, линейно по партии),
+    # иначе живой долгой генерации грозит перехват. Heartbeat не нужен,
+    # пока TTL с запасом покрывает генерацию; 900 с = 15 мин — порядок
+    # величины с запасом >10x даже для партий в десятки тысяч товаров.
+    EXPORT_LEASE_TTL_SEC: int = 900
+
     # --- Пути ---
     BASE_DIR: Path = Path(__file__).resolve().parent.parent
 

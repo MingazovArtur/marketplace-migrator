@@ -518,7 +518,7 @@ class ExportQuotaItem(Base):
 
 
 class ExportJob(Base):
-    """Реестр фоновых XLSX-экспортов: CAS-статусы для redelivery (R59).
+    """Реестр фоновых XLSX-экспортов: CAS-статусы + lease для redelivery (R59/R60).
 
     R58 включил task_acks_late + task_reject_on_worker_lost глобально
     (at-least-once): упавший воркер больше не теряет задачу — брокер
@@ -529,6 +529,16 @@ class ExportJob(Base):
     того же task_id видит running/done и завершается no-op. Строку
     создаёт роутер (pending) до apply_async; прямой вызов задачи
     (тесты, резервный контур) создаёт её сам в claim.
+
+    R60 (ТЗ 21.1): claim арендует джобу — lease_expires_at = now +
+    EXPORT_LEASE_TTL_SEC, attempt += 1 (attempt — токен доставки для
+    finish_job). Повторная доставка может перехватить ПРОТУХШИЙ lease
+    одним CAS (WHERE status='running' AND lease_expires_at < now):
+    воркер, забравший джобу, умер (requeue после kill, visibility_timeout
+    Redis-брокера, рестарт стека) — зависший running получает второй шанс.
+    finish_job закрывает джобу только с текущим attempt: опоздавший первый
+    воркер не закрывает её поверх перехвата, событие воронки эмитится
+    ровно один раз — на выигранный finish.
 
     Ретеншн: purge_old_jobs удаляет строки старше EXPORT_JOBS_RETENTION_DAYS
     (30 дн.) — статус уже не важен, джобы старше месяца мертвы в любом
@@ -549,6 +559,14 @@ class ExportJob(Base):
     platform = Column(String(32), nullable=False)
     # pending | running | done | failed
     status = Column(String(16), nullable=False, default="pending", server_default="pending")
+    # R60: номер доставки, забравшей джобу (attempt = токен для finish_job).
+    # Растёт на каждом claim/перехвате; 0 — джобу ещё никто не забирал.
+    attempt = Column(Integer, nullable=False, default=0, server_default="0")
+    # R60: lease — до какого момента running-джоба считается «у живого
+    # воркера». Протухший lease перехватывается повторной доставкой одним
+    # CAS; NULL — джоба не в running (pending/терминальные) или строка
+    # создана до R60.
+    lease_expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow, index=True)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 

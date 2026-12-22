@@ -5,8 +5,10 @@
 генерации, ленивая чистка запускается, constructor_export эмитится ровно
 один раз с атрибутцией user_id (Коммит 16.1) и НЕ эмитится для обычных
 товаров, ошибка генерации не списывает квоту и не эмитит событие; R59 —
-повторная доставка того же task_id завершается no-op (без генерации,
-списания квоты и события воронки).
+повторная доставка того же task_id при живом lease завершается no-op
+(без генерации, списания квоты и события воронки); R60 — повторная
+доставка с протухшим lease перехватывает зависший running, завершает
+его и эмитит событие ровно один раз, опоздавший finish отклонён.
 
 Генератор и файловая система подменяются: юнит-контур не гоняет openpyxl.
 """
@@ -25,16 +27,19 @@ class _Recording:
 
 @pytest.fixture(autouse=True)
 def _export_jobs_table():
-    """R59: задача пишет реестр export_jobs (CAS pending→running→done).
+    """R59/R60: задача пишет реестр export_jobs (CAS pending→running→done).
 
     Юнит-контур не создаёт схему БД (см. tests/conftest.py), поэтому
     таблицу реестра создаём здесь; после теста чистим, чтобы остатки
-    джоб не влияли на соседние прогоны.
+    джоб не влияли на соседние прогоны. drop+create, а не create(checkfirst):
+    персистентный файл юнит-БД может хранить таблицу прошлой схемы
+    (до attempt/lease_expires_at) — пересоздание самовосстанавливает.
     """
     from database.models import ExportJob
     from database.session import SessionLocal, engine
 
-    ExportJob.__table__.create(bind=engine, checkfirst=True)
+    ExportJob.__table__.drop(bind=engine, checkfirst=True)
+    ExportJob.__table__.create(bind=engine)
     yield
     with SessionLocal() as db:
         db.query(ExportJob).delete()
@@ -207,23 +212,24 @@ def test_lazy_cleanup_runs_on_success(
 def test_job_status_transitions_pending_running_done(
     exports_dir, fake_generator, fake_quota, no_cleanup, no_progress_state
 ):
-    """Джоба: pending (create) → running (claim) → done (finish)."""
+    """Джоба: pending (create) → running (claim, attempt 1) → done (finish)."""
     from services import export_jobs
 
     export_jobs.create_job("job-ok-1", 42, "ozon")
     assert export_jobs.get_job_status("job-ok-1") == "pending"
 
-    assert export_jobs.claim_job("job-ok-1", 42, "ozon") is True
+    assert export_jobs.claim_job("job-ok-1", 42, "ozon") == 1
     assert export_jobs.get_job_status("job-ok-1") == "running"
 
-    assert export_jobs.finish_job("job-ok-1", export_jobs.STATUS_DONE) is True
+    assert export_jobs.finish_job("job-ok-1", export_jobs.STATUS_DONE, 1) is True
     assert export_jobs.get_job_status("job-ok-1") == "done"
 
 
 def test_redelivery_same_task_id_is_noop(
     exports_dir, fake_generator, fake_quota, no_cleanup, no_progress_state, funnel_events
 ):
-    """R59 (N1 ревью 21.12): вторая доставка того же task_id — no-op.
+    """R59 (N1 ревью 21.12): вторая доставка того же task_id при живом
+    lease — no-op.
 
     Генератор не вызывается повторно, квота не списывается второй раз,
     событие воронки не эмитится повторно, файл не плодится (одно имя).
@@ -250,12 +256,61 @@ def test_redelivery_same_task_id_is_noop(
     ).get()
 
     assert second["status"] == "skipped"
-    assert second["reason"] == "job_already_claimed"
+    # джоба уже done (терминальный) — повторная доставка «опоздала целиком»
+    assert second["reason"] == "job_already_finished"
     assert second["job_status"] == "done"
     assert len(fake_generator.calls) == gen_calls
     assert fake_quota.calls == quota_calls
     assert funnel_events == events
     assert sorted(p.name for p in exports_dir.iterdir()) == files
+
+
+def test_redelivery_reclaims_stale_lease_and_finishes(
+    exports_dir, fake_generator, fake_quota, no_cleanup, no_progress_state, funnel_events
+):
+    """R60 (ТЗ 21.1): крах воркера после claim → lease протух → повторная
+    доставка перехватывает зависший running и завершает его.
+
+    Симуляция краха: первая доставка забрала джобу (claim) и «умерла»,
+    не закрыв (finish не вызван). Время ушло за горизонт аренды, брокер
+    доставил задачу снова — перехват (attempt 2), генерация, ровно ОДНО
+    событие воронки, файл один, квота списана один раз. Опоздавший finish
+    первого воркера отклонён.
+    """
+    from datetime import timedelta
+
+    from core.time import utcnow
+    from database.models import ExportJob
+    from database.session import SessionLocal
+    from services import export_jobs
+
+    task_id = "reclaim-0001"
+    export_jobs.create_job(task_id, 42, "ozon")
+    stale_attempt = export_jobs.claim_job(task_id, 42, "ozon")  # воркер взял…
+    assert stale_attempt == 1
+    # …и умер: finish не был вызван, время прошло за горизонт аренды
+    with SessionLocal() as db:
+        db.get(ExportJob, task_id).lease_expires_at = utcnow() - timedelta(seconds=1)
+        db.commit()
+
+    res = export_tasks.generate_xlsx_export_task.apply(
+        args=(PRODUCTS, {}, "ozon", 42),
+        kwargs={"constructor_cards": 2},
+        task_id=task_id,
+        throw=True,
+    ).get()
+
+    assert res["status"] == "completed"
+    assert export_jobs.get_job_status(task_id) == "done"
+    assert len(fake_generator.calls) == 1  # генерация — один раз на task_id
+    assert len(fake_quota.calls) == 1
+    ctor_events = [e for e in funnel_events if e["event"] == "constructor_export"]
+    assert len(ctor_events) == 1  # событие — ровно одно (выигранный finish)
+    assert len(list(exports_dir.iterdir())) == 1
+
+    # «Очнувшийся» первый воркер не закрывает джобу поверх перехвата
+    assert export_jobs.finish_job(task_id, export_jobs.STATUS_DONE, stale_attempt) is False
+    assert export_jobs.get_job_status(task_id) == "done"
 
 
 def test_generation_failure_marks_job_failed(

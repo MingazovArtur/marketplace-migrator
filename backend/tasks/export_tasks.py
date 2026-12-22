@@ -79,21 +79,29 @@ def generate_xlsx_export_task(
     события. Джоба claim'ится CAS-ом pending → running (services/
     export_jobs.py): вторая доставка того же task_id видит не-pending и
     завершается no-op, не вызывая генератор.
+
+    R60 (ТЗ 21.1): claim арендует джобу (lease_expires_at = now +
+    EXPORT_LEASE_TTL_SEC, attempt += 1). Повторная доставка с ПРОТУХШИМ
+    lease перехватывает зависший running и завершает его; finish_job
+    принимает только текущий attempt — опоздавший первый воркер не
+    закрывает джобу поверх перехвата, событие воронки — ровно одно.
     """
     # В eager-режиме и при прямом вызове request.id может быть None —
     # генерируем уникальный id, чтобы каждая такая «доставка» была своей
     # джобой (ложных no-op быть не должно).
     job_id = self.request.id or f"direct-{uuid.uuid4().hex}"
 
-    if not export_jobs.claim_job(job_id, user_id, platform):
+    attempt = export_jobs.claim_job(job_id, user_id, platform)
+    if attempt is None:
         job_status = export_jobs.get_job_status(job_id)
+        reason = "job_already_claimed" if job_status == "running" else "job_already_finished"
         logger.warning(
-            f"♻️ Повторная доставка export-задачи {job_id}: джоба уже в статусе "
-            f"{job_status!r} — no-op (R59, redelivery idempotency)"
+            f"♻️ Повторная доставка export-задачи {job_id}: джоба в статусе "
+            f"{job_status!r}, lease жив — no-op (R59/R60, redelivery idempotency)"
         )
         return {
             "status": "skipped",
-            "reason": "job_already_claimed",
+            "reason": reason,
             "job_status": job_status,
             "platform": platform,
             "user_id": user_id,
@@ -146,14 +154,16 @@ def generate_xlsx_export_task(
         except Exception as e:  # noqa: BLE001 — реестр вспомогательный
             logger.warning(f"export_jobs purge failed: {e}")
 
-        # R59: закрываем джобу до побочных эффектов — событие воронки
-        # эмитится только на выигранном переходе running → done (ровно
-        # один раз на task_id, даже при теоретическом повторном прогоне).
-        finished = export_jobs.finish_job(job_id, export_jobs.STATUS_DONE)
+        # R59/R60: закрываем джобу до побочных эффектов — событие воронки
+        # эмитится только на выигранном переходе running → done С ТЕКУЩИМ
+        # attempt (ровно один раз на task_id; перехваченная джоба не
+        # эмитит повторно, опоздавший воркер — тем более).
+        finished = export_jobs.finish_job(job_id, export_jobs.STATUS_DONE, attempt)
         if not finished:
             logger.warning(
-                f"export_jobs: джоба {job_id} уже не в running — событие воронки "
-                "не эмитится (защита от дублей)"
+                f"export_jobs: джоба {job_id} не в running с attempt={attempt} "
+                "(перехвачена или закрыта) — событие воронки не эмитится "
+                "(защита от дублей)"
             )
 
         # Коммит 16.1: в выгрузке есть карточки конструктора — событие воронки
@@ -190,11 +200,12 @@ def generate_xlsx_export_task(
             "user_id": user_id,
         }
     except Exception as e:
-        # R59: закрываем джобу failed (best effort — исходное исключение
-        # важнее статуса реестра; ределивери увидит failed и не повторит
-        # побочные эффекты, а пользователь сможет запросить выгрузку заново)
+        # R59/R60: закрываем джобу failed с текущим attempt (best effort —
+        # исходное исключение важнее статуса реестра; ределивери увидит
+        # failed и не повторит побочные эффекты, а пользователь сможет
+        # запросить выгрузку заново)
         try:
-            export_jobs.finish_job(job_id, export_jobs.STATUS_FAILED)
+            export_jobs.finish_job(job_id, export_jobs.STATUS_FAILED, attempt)
         except Exception as close_err:  # noqa: BLE001
             logger.warning(f"export_jobs: не удалось закрыть джобу {job_id}: {close_err}")
         logger.error(f"❌ Ошибка генерации XLSX в Celery: {e}", exc_info=True)
