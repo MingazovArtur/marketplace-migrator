@@ -2053,6 +2053,32 @@ export_tasks (фальшивка генератора + user_id), r54 (REDIS_PAS
   зависшего `running` по возрасту) усложнил бы CAS и не даёт выигрыша без
   отдельного reconciler'а — не делаем.
 
+### 26.3 Redis ACL в дев-компоузе (дополнение §25.4, R59)
+
+Разрыв, найденный при деплое 0066 на локальном стенде: гейт R58 требует
+REDIS_PASSWORD при ENVIRONMENT=production, а обвязка --requirepass была
+только в docker-compose.prod.yml. Локальный прод-стенд (паттерн R54:
+все адреса localhost, ENVIRONMENT=production) не мог пройти гейт; при
+этом просто вписать пароль в .env без requirepass на сервере нельзя —
+redis-py/kombu шлют AUTH, сервер без пароля отвечает «Client sent AUTH,
+but no password is set», воркеры не подключаются.
+
+Фикс — docker-compose.yml (redis), УСЛОВНАЯ обвязка как в проде:
+пароль задан → `redis-server --requirepass "$REDIS_PASSWORD"`; пуст
+(обычный dev, ENVIRONMENT=development) → сервер без аутентификации,
+как до R58 (порт и так только 127.0.0.1, R29). Healthcheck подставляет
+`-a` только при заданном пароле. `$$`-экранирование — как в проде:
+значение разворачивает шелл контейнера, в YAML-интерполяции секрет
+не светится. Клиенты (backend redis-py, celery broker/result) получают
+пароль из env_file .env и инъекцию `_inject_redis_password` (§25.4).
+
+Попутно закрыт вопрос «откуда `:**@` в celery-баннере»: это
+kombu `Connection.as_uri()` — маскирует НЕсуществующие учётные данные
+даже у URL без пароля (`redis://redis:6379/0` отображается как
+`redis://:**@redis:6379/0`); строка `.> results:` — сырая строка конфига.
+Проверено на venv проекта: до и после инъекции реальные URL в
+conf.broker_url/result_backend — ожидаемые.
+
 ### Тесты
 
 Новые: `test_user_template_quota.py` (5: кап по штукам, кап по байтам,

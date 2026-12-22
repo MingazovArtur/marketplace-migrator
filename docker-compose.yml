@@ -26,12 +26,32 @@ services:
   redis:
     image: redis:7-alpine
     container_name: marketplace_redis
+    # R59 (дополнение R58 §25.4): гейт ensure_production_security требует
+    # REDIS_PASSWORD при ENVIRONMENT=production, но обвязка --requirepass
+    # была только в docker-compose.prod.yml — локальный прод-стенд (паттерн
+    # R54) не мог пройти гейт, а пароль БЕЗ requirepass на сервере ломал бы
+    # клиентов (redis-py/kombu шлют AUTH, сервер без пароля отвечает
+    # «Client sent AUTH, but no password is set» — воркеры не подключаются).
+    # Поэтому обвязка как в проде, но УСЛОВНАЯ: пароль задан → --requirepass;
+    # пуст (обычный dev, ENVIRONMENT=development) → сервер без аутентификации,
+    # как до R58 (порт и так только 127.0.0.1, R29). $$ — экранирование
+    # compose: значение разворачивает шелл контейнера, YAML-интерполяция
+    # секрет не светит (как в docker-compose.prod.yml).
+    command: >
+      sh -c 'if [ -n "$$REDIS_PASSWORD" ]; then
+      exec redis-server --requirepass "$$REDIS_PASSWORD";
+      else exec redis-server; fi'
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     ports:
-      # R29 (В-4 ревью): Redis без пароля — только localhost
+      # R29 (В-4 ревью): порт только localhost; при заданном REDIS_PASSWORD
+      # поверх сетевой изоляции работает ещё и ACL
       - "127.0.0.1:6379:6379"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # -a только при заданном пароле: с пустым REDIS_PASSWORD redis-cli
+      # не должен отправлять AUTH серверу без requirepass
+      test: ["CMD-SHELL", 'if [ -n "$$REDIS_PASSWORD" ]; then redis-cli -a "$$REDIS_PASSWORD" ping; else redis-cli ping; fi | grep -q PONG']
       interval: 5s
       timeout: 5s
       retries: 5
