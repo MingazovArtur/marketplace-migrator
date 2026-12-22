@@ -1,17 +1,30 @@
-/* Дрифт-гейт SEO-страниц конструктора (Коммит 16.1).
+/* Дрифт-гейт SEO-страниц конструктора (Коммит 16.1, R60/16.2).
  *
  * Страницы /konstruktor-kartochki{,-ozon,-wildberries,-yandex-market,-uzum}
  * живут в pages.json и рендерятся билдом. Тест фиксирует инварианты ТЗ 16.1:
- *   - все 5 slug-ов в pages.json, площадочные предвыбирают конструктор
- *     (?target={platform}&utm_campaign=konstruktor-{platform});
- *   - билд (запускается тестом) кладёт в dist-seo все 5 файлов с H1,
+ *   - все slug-и поддержанных площадок в pages.json, площадочные предвыбирают
+ *     конструктор (?target={platform}&utm_campaign=konstruktor-{platform});
+ *   - билд (запускается тестом) кладёт в dist-seo все файлы с H1,
  *     JSON-LD HowTo/FAQPage/BreadcrumbList и экранированными интерполяциями;
- *   - sitemap содержит 5 новых URL;
+ *   - sitemap содержит все новые URL;
  *   - /pricing: форма pack_waitlist + внешний /seo-waitlist.js (CSP 'self');
  *   - артефакт public/seo-waitlist.js = генерация из waitlist-script.mjs;
  *   - Дельта 11.3 (M2): чекбокс согласия + ссылка на /privacy на форме,
  *     артефакт шлёт подписку ТОЛЬКО на консент-эндпоинт /api/public/waitlist
  *     (без beacon /api/public/event и без email в аналитике).
+ *
+ * 16.2 (R60, сознательное отклонение от «9 страниц»): матрица ПРИВЯЗАНА к
+ * CONSTRUCTOR_PLATFORMS (backend/services/constructor.py) — единственному
+ * источнику правды о том, какие площадки конструктор реально поддерживает.
+ * Сегодня это ozon/wildberries/yandex/uzum (у них есть категории со спеками:
+ * ozon/wb/yandex — platform_category_specs, uzum — дерево эталона); для
+ * magnit/megamarket/aliexpress/holodilnik конструктор НЕ работает: селектор
+ * категорий пуст, а CTA ?target={platform} молча подставил бы первую
+ * доступную — посадочная обещала бы то, чего продукт не делает. Расширение
+ * матрицы = продуктовая задача (спеки категорий + формы + валидация), не
+ * SEO-копия; когда CONSTRUCTOR_PLATFORMS вырастет, этот гейт ПОТРЕБУЕТ
+ * новые страницы автоматически (и запрещает страницы без поддержки).
+ * Обоснование — docs/engineering.md §26.6.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -27,12 +40,45 @@ const DIST = join(FRONTEND, 'dist-seo');
 const WAITLIST_ARTIFACT = join(FRONTEND, 'public', 'seo-waitlist.js');
 
 const INDEX_SLUG = 'konstruktor-kartochki';
-const PLATFORM_SLUGS = {
-  'konstruktor-kartochki-ozon': 'ozon',
-  'konstruktor-kartochki-wildberries': 'wildberries',
-  'konstruktor-kartochki-yandex-market': 'yandex',
-  'konstruktor-kartochki-uzum': 'uzum',
+/* Платформа → slug площадочной страницы (16.2: маппинг полный на все
+ * 8 площадок реестра Platform — гейт сам выберет поддержанные). */
+const PLATFORM_SLUG_SUFFIX = {
+  ozon: 'konstruktor-kartochki-ozon',
+  wildberries: 'konstruktor-kartochki-wildberries',
+  yandex: 'konstruktor-kartochki-yandex-market',
+  uzum: 'konstruktor-kartochki-uzum',
+  magnit: 'konstruktor-kartochki-magnit-market',
+  megamarket: 'konstruktor-kartochki-megamarket',
+  aliexpress: 'konstruktor-kartochki-aliexpress',
+  holodilnik: 'konstruktor-kartochki-holodilnik',
 };
+
+/* Единственный источник правды о площадках конструктора — бэкенд-константа.
+ * Парсим её из исходника (без импорта python): гейт падает, если константу
+ * переименовали/перенесли — это тоже дрифт. */
+const constructorSrc = readFileSync(
+  join(FRONTEND, '..', 'backend', 'services', 'constructor.py'),
+  'utf8',
+);
+const platformsMatch = constructorSrc.match(/CONSTRUCTOR_PLATFORMS\s*=\s*\(([^)]*)\)/);
+if (!platformsMatch) {
+  throw new Error(
+    'SEO drift: CONSTRUCTOR_PLATFORMS не найден в backend/services/constructor.py — ' +
+      'гейт 16.2 не может сверить матрицу с поддержкой конструктора',
+  );
+}
+const SUPPORTED_PLATFORMS = [...platformsMatch[1].matchAll(/"([a-z]+)"/g)].map((x) => x[1]);
+if (SUPPORTED_PLATFORMS.length === 0) {
+  throw new Error('SEO drift: CONSTRUCTOR_PLATFORMS пуст — конструктор без площадок?');
+}
+
+const PLATFORM_SLUGS = Object.fromEntries(
+  SUPPORTED_PLATFORMS.map((p) => {
+    const slug = PLATFORM_SLUG_SUFFIX[p];
+    if (!slug) throw new Error(`SEO drift: нет slug-маппинга для площадки ${p} (16.2)`);
+    return [slug, p];
+  }),
+);
 const ALL_SLUGS = [INDEX_SLUG, ...Object.keys(PLATFORM_SLUGS)];
 
 const pages = JSON.parse(readFileSync(join(HERE, 'pages.json'), 'utf8'));
@@ -46,10 +92,32 @@ execFileSync(process.execPath, [join(HERE, 'build.mjs')], {
 });
 
 describe('Коммит 16.1: SEO-страницы конструктора', () => {
-  it('pages.json содержит индексную и 4 площадочные страницы', () => {
+  it('pages.json содержит индексную и все площадки из CONSTRUCTOR_PLATFORMS', () => {
     for (const slug of ALL_SLUGS) {
       expect(pageBySlug[slug], `нет страницы ${slug}`).toBeTruthy();
       expect(pageBySlug[slug].robots).not.toContain('noindex');
+    }
+    expect(SUPPORTED_PLATFORMS.length).toBeGreaterThan(0);
+  });
+
+  it('16.2: матрица синхронна CONSTRUCTOR_PLATFORMS — ни страницы-без-поддержки, ни площадки-без-страницы', () => {
+    /* Страница «Конструктор для X» без поддержки X — ложное обещание:
+     * CTA ?target=X молча подставляет первую доступную площадку. */
+    const allowed = new Set([INDEX_SLUG, ...SUPPORTED_PLATFORMS.map((p) => PLATFORM_SLUG_SUFFIX[p])]);
+    for (const page of pages) {
+      if (!page.slug.startsWith('konstruktor-kartochki')) continue;
+      expect(
+        allowed.has(page.slug),
+        `${page.slug}: страница без поддержки конструктора ` +
+          `(CONSTRUCTOR_PLATFORMS = ${SUPPORTED_PLATFORMS.join(', ')}; см. docs §26.6)`,
+      ).toBe(true);
+    }
+    /* Обратное направление: расширили конструктор — добавьте страницу. */
+    for (const p of SUPPORTED_PLATFORMS) {
+      expect(
+        pageBySlug[PLATFORM_SLUG_SUFFIX[p]],
+        `${p} поддержан конструктором, но нет посадочной ${PLATFORM_SLUG_SUFFIX[p]}`,
+      ).toBeTruthy();
     }
   });
 
@@ -80,7 +148,7 @@ describe('Коммит 16.1: SEO-страницы конструктора', () 
     }
   });
 
-  it('dist-seo: все 5 файлов, в каждом H1 и JSON-LD HowTo + FAQPage', () => {
+  it('dist-seo: все файлы матрицы, в каждом H1 и JSON-LD HowTo + FAQPage', () => {
     for (const slug of ALL_SLUGS) {
       const html = readFileSync(join(DIST, `${slug}.html`), 'utf8');
       expect(html).toContain(`<h1>${pageBySlug[slug].h1}</h1>`);
@@ -102,7 +170,7 @@ describe('Коммит 16.1: SEO-страницы конструктора', () 
     }
   });
 
-  it('sitemap.xml содержит все 5 URL', () => {
+  it('sitemap.xml содержит все URL матрицы', () => {
     const sitemap = readFileSync(join(DIST, 'sitemap.xml'), 'utf8');
     for (const slug of ALL_SLUGS) {
       expect(sitemap).toContain(`/${slug}`);
