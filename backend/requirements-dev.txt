@@ -5,5 +5,5 @@
 pytest>=8.0.0
 pytest-asyncio>=1.0.0  # @pytest.mark.asyncio в тестах (strict-режим); без него CI: 13 async-тестов падают
 black>=24.0.0       # форматирование (перенесено из prod-requirements 2026-11-11)
-ruff>=0.17.5        # линтер (перенесено из prod-requirements 2026-11-11)
+ruff>=0.17.8        # линтер (перенесено из prod-requirements 2026-11-11)
 PyYAML>=6.0         # гейт компоуза tests/test_compose_redis_env.py (R61, §26.7)
