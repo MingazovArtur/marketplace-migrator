@@ -37,6 +37,10 @@ services:
     # как до R58 (порт и так только 127.0.0.1, R29). $$ — экранирование
     # compose: значение разворачивает шелл контейнера, YAML-интерполяция
     # секрет не светит (как в docker-compose.prod.yml).
+    # R61: тот же ${REDIS_PASSWORD:-} теперь ЯВНО прокинут в environment
+    # каждого сервиса-клиента (migrate/backend/celery*) — источник один на
+    # сервер и клиентов. env_file .env сам по себе shell-окружение НЕ видит
+    # (инцидент 23.12: requirepass у redis при NOAUTH у воркеров, §26.7).
     command: >
       sh -c 'if [ -n "$$REDIS_PASSWORD" ]; then
       exec redis-server --requirepass "$$REDIS_PASSWORD";
@@ -76,6 +80,9 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # R61: как у redis — пароль из интерполяции компоуза, а не только из
+      # env_file (файл shell не видит); §26.7
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
@@ -139,6 +146,15 @@ services:
       - PYTHONUNBUFFERED=1
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # R61 (§26.7): пароль — из ИНТЕРПОЛЯЦИИ компоуза (${REDIS_PASSWORD:-}
+      # видит и .env, и shell), как у сервиса redis выше. Раньше доходил
+      # до клиентов только через env_file (файл и только файл): пароль,
+      # заданный в shell (или .env без пересоздания контейнеров), включал
+      # requirepass на сервере, но не доезжал сюда — воркеры крутили
+      # «Authentication required», result-backend падал «HELLO must be
+      # called with the client already authenticated» → 500 на POST
+      # /api/migrate/<id>.
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
@@ -165,6 +181,8 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # R61: пароль из интерполяции — как у redis и backend (§26.7)
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on:
       backend:
         condition: service_started
@@ -193,6 +211,8 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # R61: пароль из интерполяции — как у redis и backend (§26.7)
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - SPECS_WORKER=1
     depends_on:
       backend:
@@ -218,6 +238,8 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # R61: пароль из интерполяции — как у redis и backend (§26.7)
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on:
       backend:
         condition: service_started
@@ -246,6 +268,8 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # R61: пароль из интерполяции — как у redis и backend (§26.7)
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on:
       backend:
         condition: service_started
@@ -274,6 +298,8 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # R61: пароль из интерполяции — как у redis и backend (§26.7)
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on:
       backend:
         condition: service_started
@@ -299,6 +325,8 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # R61: пароль из интерполяции — как у redis и backend (§26.7)
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
     depends_on:
       backend:
         condition: service_started

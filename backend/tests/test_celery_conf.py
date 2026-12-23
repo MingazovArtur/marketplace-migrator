@@ -64,3 +64,33 @@ def test_broker_password_injection():
             assert reloaded.result_backend == "redis://:e2e-pass@redis:6379/1"
         finally:
             importlib.reload(mod)  # вернуть прежнее состояние сессии
+
+
+def test_worker_and_beat_preflight_wired():
+    """R61 (§26.7): worker_init/beat_init подключены к redis-preflight.
+
+    Инцидент 23.12: расхождение пароля (requirepass у сервера, пустой
+    REDIS_PASSWORD у воркеров) молча крутило «Authentication required»
+    100×30 с. Теперь воркер/beat падают на старте с рецептом лечения.
+    """
+    from unittest import mock
+
+    from celery.signals import beat_init, worker_init
+
+    import celery_app as mod
+
+    # Сигналы зарегистрированы (реальные процессы worker/beat)
+    assert worker_init.has_listeners()
+    assert beat_init.has_listeners()
+
+    # И среди живых ресиверов — именно наш префлайт
+    names = set()
+    for sig in (worker_init, beat_init):
+        for receiver in sig._live_receivers(None):
+            names.add(getattr(receiver, "__name__", str(receiver)))
+    assert "_preflight_redis_auth" in names
+
+    # Обработчик пингует broker URL (пароль уже инъектирован)
+    with mock.patch.object(mod, "ensure_redis_auth") as preflight:
+        mod._preflight_redis_auth(signal="worker_init")
+    preflight.assert_called_once_with(mod.broker_url, source="celery")

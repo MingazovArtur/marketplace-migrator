@@ -2244,6 +2244,53 @@ Sitemap перегенерируется билдом из pages.json (дист 
 спеков — честный блок «требования смотрите в кабинете», атрибуты не
 выдумываем).
 
+### 26.7 REDIS_PASSWORD: единый источник для сервера и клиентов (R61)
+
+Инцидент 23.12 (логи стенда): после R59 redis в dev-компоузе поднялся с
+--requirepass, а все celery-воркеры отвалились «Cannot connect to
+redis://:**@redis:6379/0: Authentication required» (100 ретраев по 30 с),
+и первый же POST /api/migrate/<id> стал отдавать 500 — result-backend
+20 раз переподключался и сдался: «HELLO must be called with the client
+already authenticated» + «Retry limit exceeded ... must be restarted».
+
+Корень — два РАЗНЫХ канала доставки одного секрета:
+
+  * redis-сервер: `${REDIS_PASSWORD:-}` — интерполяция компоуза, видит
+    И .env, И shell-окружение (R59);
+  * клиенты (backend/celery*/migrate): только `env_file: .env` — видит
+    ИСКЛЮЧИТЕЛЬНО файл.
+
+Пароль, заданный в shell при `docker compose up -d` (или .env,
+изменённый без пересоздания контейнеров — `docker compose restart`
+переменные НЕ перечитывает), включал requirepass на сервере, но не
+доезжал до клиентов: URL без пароля → AUTH не отправляется вовсе →
+NOAUTH. Отсюда же «:**@» в баннере воркеров — это kombu as_uri()
+маскирует даже несуществующие учётные данные (§26.3).
+
+Фикс — пароль теперь прокинут в `environment` КАЖДОГО сервиса-клиента
+той же интерполяцией `${REDIS_PASSWORD:-}`, что и redis-серверу (в
+docker-compose.prod.yml так было с R58): источник один, разъехаться не
+может — изменение значения меняет конфиг всех сервисов сразу, `up -d`
+пересоздаёт их атомарно. Гейт `test_compose_redis_env.py` не даёт
+добавить сервис-клиент Redis без явного REDIS_PASSWORD (оба компоуза).
+
+Второй слой защиты — fail-fast префлайт (`core/redis_preflight.py`):
+один PING по ФИНАЛЬНОМУ URL клиента (пароль уже инъектирован) на старте
+backend (main.py, сразу после ensure_production_security) и в
+воркерах/beat (сигналы worker_init/beat_init; на импорте в тестах не
+срабатывают). AUTH-расхождение (AuthenticationError; ResponseError про
+AUTH — включая обратный случай R59 «Client sent AUTH, but no password
+is set») — RuntimeError с рецептом лечения: такая конфигурация не
+самовосстановится никогда. Транзиентная недоступность (ConnectionError/
+TimeoutError) — только warning: это ретраит сам celery, ронять процесс
+нельзя (иначе порядок старта зависимостей стал бы хрупким).
+
+Восстановление стенда после инцидента: значение REDIS_PASSWORD в .env →
+`docker compose up -d` (пересоздаёт контейнеры с новым env).
+«Отравленное» состояние result-backend'а («The Celery application must
+be restarted») лечится тем же — пересоздание контейнера = свежий
+процесс celery.
+
 ### Тесты
 
 Новые: `test_user_template_quota.py` (5: кап по штукам, кап по байтам,
@@ -2270,7 +2317,14 @@ finish отклонён, TTL читается из настроек. R60/N2+N3+N
 `konstruktor-seo.drift.test.mjs` переписан под CONSTRUCTOR_PLATFORMS (+1 тест
 синхронности: посадочная для каждой поддержанной площадки, страницы
 без поддержки запрещены; прежние инварианты 16.1 проверяются динамически
-по матрице).
+по матрице). R61 — `test_redis_preflight.py` (6: HELLO-NOAUTH фатален
+с рецептом; AUTH-без-requirepass фатален; посторонний ResponseError и
+недоступность/таймаут НЕ фатальны; успешный PING проходит),
+`test_compose_redis_env.py` (2: каждый сервис с CELERY_BROKER_URL/
+CELERY_RESULT_BACKEND/REDIS_URL объявляет REDIS_PASSWORD явно — оба
+компоуза; redis берёт пароль интерполяцией), `test_celery_conf.py`
+(+1: worker_init/beat_init подключены к префлайту, обработник пингует
+broker URL).
 
 ## 27. Uzum Seller Open API: BYO-ключ, прод-бета (Коммит 14, 22.12)
 

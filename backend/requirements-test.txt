@@ -52,3 +52,4 @@ email-validator>=2.1.0            # pydantic EmailStr (models/schemas.py)
 # ===== Тестовые инструменты (из requirements-dev.txt) =====
 pytest>=8.0.0
 pytest-asyncio>=1.0.0  # @pytest.mark.asyncio в тестах (strict-режим); без него CI: 13 async-тестов падают
+PyYAML>=6.0                    # гейт компоуза tests/test_compose_redis_env.py (R61)

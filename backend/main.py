@@ -31,6 +31,7 @@ from core.rate_limit import (
     limiter,
     rate_limit_exceeded_handler,
 )
+from core.redis_preflight import ensure_redis_auth
 from routers import (
     admin,
     analytics,
@@ -82,6 +83,16 @@ logger = logging.getLogger(__name__)
 # должны блокироваться HTTP-флагами. Этот вызов — единственная точка,
 # где "небезопасный прод" отказывается стартовать (до приёма трафика).
 ensure_production_security()
+
+# R61 (§26.7): fail-fast при расхождении пароля Redis. Инцидент 23.12:
+# requirepass у сервера при пустом REDIS_PASSWORD у клиентов ломал не
+# статические эндпоинты, а первый же POST миграции — 500 после 20 ретраев
+# result-backend'а («HELLO must be called with the client already
+# authenticated»). Теперь PING по итоговому REDIS_URL на старте: AUTH-
+# расхождение — RuntimeError с рецептом, транзиентная недоступность —
+# только warning (celery ретраит сам). Воркеры/beat проверяют брокер
+# аналогично через сигналы worker_init/beat_init (celery_app.py).
+ensure_redis_auth(settings.redis_url_with_auth, source="backend")
 
 
 def _init_sentry() -> None:

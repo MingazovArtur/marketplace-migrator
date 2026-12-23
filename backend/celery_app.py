@@ -2,12 +2,14 @@ import os
 
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import beat_init, worker_init
 from kombu import Queue
 
 # R58 (Redis ACL, бэклог аудита R56 §4.5): если задан REDIS_PASSWORD и URL
 # не содержит учетных данных — пароль инъектируется в broker/result URL.
 # Компоуз остается с «чистыми» URL; учетные данные не светятся в YAML.
 from core.config import _inject_redis_password
+from core.redis_preflight import ensure_redis_auth
 
 # Берем URL из переменных окружения (задается в docker-compose)
 _env_password = os.getenv("REDIS_PASSWORD", "")
@@ -24,6 +26,22 @@ celery_app = Celery(
     backend=result_backend,
     include=["tasks"],
 )
+
+
+# R61 (§26.7): fail-fast при расхождении пароля Redis. Инцидент 23.12:
+# redis с --requirepass, а REDIS_PASSWORD до воркеров не доехал (env_file
+# не видит shell) — kombu молча крутил «Authentication required» (100
+# ретраев по 30 с), и деградация была видна только в логах. Теперь первый
+# PING по финальному broker URL роняет воркер/beat с рецептом лечения
+# вместо 50 минут молчаливых ретраев. Сигналы срабатывают ТОЛЬКО в
+# реальных процессах celery (worker/beat), на импорте в тестах — нет;
+# транзиентная недоступность НЕ фатальна (см. core/redis_preflight.py).
+def _preflight_redis_auth(**_kwargs) -> None:
+    ensure_redis_auth(broker_url, source="celery")
+
+
+worker_init.connect(_preflight_redis_auth)
+beat_init.connect(_preflight_redis_auth)
 
 celery_app.conf.update(
     task_serializer="json",
