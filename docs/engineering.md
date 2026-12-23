@@ -2291,6 +2291,52 @@ TimeoutError) — только warning: это ретраит сам celery, р�
 be restarted») лечится тем же — пересоздание контейнера = свежий
 процесс celery.
 
+### 26.8 CELERY_BROKER_URL из env побеждает инъекцию в Celery(broker=…) (R62)
+
+Инцидент 23.12, второй заход (стенд поднят патчем 0072): префлайт R61
+зелёный («Redis preflight: AUTH/соединение проверены»), а ВСЕ воркеры
+по-прежнему крутят `consumer: Cannot connect to redis://:**@redis:6379/0:
+Authentication required` — 100 ретраев по нарастающей. R61 выровнял
+доставку пароля до контейнеров, но пароль по-прежнему не попадал в
+подключения consumer'а — и это не расхождение сервер/клиент, а два
+РАЗНЫХ URL в одном процессе.
+
+Корень — приоритет конфигурации в самом celery: `app.conf.broker_url` —
+это СВОЙСТВО (celery/app/utils.py, Settings.broker_url), которое первым
+делом читает `os.environ['CELERY_BROKER_URL']` и лишь потом
+`self.first('broker_url', …)`. Значение, переданное конструктору
+`Celery(broker=…)`, оно молча переопределяет. Наш компоуз передаёт env с
+«чистым» URL без пароля (секреты не светятся в YAML и `docker inspect` —
+R58), а инъекция R58 в celery_app.py кладёт пароль только в аргумент
+конструктора и в локальные переменные модуля. В итоге:
+
+  * префлайт и `main.py` (R61) пингуют `broker_url` из модуля — с паролем,
+    зелёные; отсюда «невозможная» картина «preflight OK, consumer NOAUTH»;
+  * consumer/mingle/gossip/publisher строят пулы kombu по conf-свойству
+    из env — БЕЗ пароля: redis-py 8.x поднимает RESP3-хендшейк `HELLO 3`
+    без AUTH, сервер с `--requirepass` отвечает NOAUTH — воркеры и
+    publisher (result-backend, `CELERY_RESULT_BACKEND` — тот же класс
+    свойства) остаются без клиента.
+
+Воспроизведено на стенде-имитации (mini-RESP-сервер с requirepass,
+логирующий каждую команду; celery 5.7.0 + kombu 5.7.0 + redis-py 8.2.0 —
+версии лока): до фикса пулы воркера создаются с `password=None`, клиент
+шлёт `HELLO 3` и `PING` без AUTH — вплоть до строки ошибки; после фикса
+все подключения воркера идут `HELLO 3 AUTH default <пароль>`.
+Побочно объяснился баннер: `transport: redis://:**@…` при фактически
+пустом пароле — `as_uri()` маскирует несуществующие учётные данные
+(§26.3), т.е. «**» в баннере НЕ доказывает наличие пароля.
+
+Фикс — после инъекции модуль переписывает env на итоговые URL:
+`os.environ['CELERY_BROKER_URL'] = broker_url` (и `CELERY_RESULT_BACKEND`;
+редкие split read/write `CELERY_BROKER_READ_URL`/`CELERY_BROKER_WRITE_URL`,
+если заданы, инъекцируются отдельно — у них свой приоритет в свойствах
+`broker_read_url`/`broker_write_url`). Тогда env-приоритет celery
+работает НА нас: все потребители — конструктор, conf-свойства,
+`connection_for_read/write`, баннер — видят один и тот же URL с паролем.
+Guard на равенство: без REDIS_PASSWORD перезапись не нужна и не
+происходит (юнит-тесты не «загрязняют» окружение).
+
 ### Тесты
 
 Новые: `test_user_template_quota.py` (5: кап по штукам, кап по байтам,
@@ -2324,7 +2370,12 @@ finish отклонён, TTL читается из настроек. R60/N2+N3+N
 CELERY_RESULT_BACKEND/REDIS_URL объявляет REDIS_PASSWORD явно — оба
 компоуза; redis берёт пароль интерполяцией), `test_celery_conf.py`
 (+1: worker_init/beat_init подключены к префлайту, обработник пингует
-broker URL).
+broker URL). R62 — `test_celery_conf.py` (+2: env переписан на
+инъектированный URL, и celery-свойства `conf.broker_url`/
+`conf.result_backend` видят пароль; без REDIS_PASSWORD перезапись —
+no-op, окружение не трогается), `requirements-test.txt` +jsonschema
+(контракты Uzum импортируют его на уровне модуля — дрейф между
+лок-файлами ловился только ревью).
 
 ## 27. Uzum Seller Open API: BYO-ключ, прод-бета (Коммит 14, 22.12)
 

@@ -20,6 +20,31 @@ result_backend = _inject_redis_password(
     os.getenv("CELERY_RESULT_BACKEND", broker_url), _env_password
 )
 
+# R62 (§26.8): celery читает broker-URL из env ПОВЕРХ Celery(broker=...).
+# Инцидент 23.12 (после R61): app.conf.broker_url — это СВОЙСТВО
+# (celery/app/utils.py Settings.broker_url), которое первым делом берёт
+# os.environ['CELERY_BROKER_URL'] и лишь потом self.first('broker_url', ...).
+# Компоуз передаёт «чистый» URL без пароля (секреты не светятся в YAML и
+# docker inspect — R58), инъекция выше кладёт пароль только в аргумент
+# конструктора Celery(...) и в локальные переменные модуля. В итоге
+# префлайт (broker_url из модуля) зелёный, а consumer/mingle/gossip/publisher
+# строят пулы по conf-свойству из env — БЕЗ пароля: kombu отправляет HELLO 3
+# без AUTH, сервер отвечает NOAUTH «Authentication required», воркеры крутят
+# 100 ретраев. То же свойство у result_backend: задачи выполнялись, но
+# результат не записывался — «HELLO must be called with the client already
+# authenticated» (§26.7). Лечение: переписать env на инъектированный URL —
+# тогда env-приоритет celery работает НА нас, а не против.
+if os.environ.get("CELERY_BROKER_URL") != broker_url:
+    os.environ["CELERY_BROKER_URL"] = broker_url
+if os.environ.get("CELERY_RESULT_BACKEND") != result_backend:
+    os.environ["CELERY_RESULT_BACKEND"] = result_backend
+# Редкий случай split read/write (broker_read_url/broker_write_url): свои
+# env-переменные у них приоритетнее общих — если заданы, инъектируем и их.
+for _split_var in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL"):
+    _raw_split = os.environ.get(_split_var)
+    if _raw_split:
+        os.environ[_split_var] = _inject_redis_password(_raw_split, _env_password)
+
 celery_app = Celery(
     "marketplace_migrator",
     broker=broker_url,

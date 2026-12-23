@@ -66,6 +66,83 @@ def test_broker_password_injection():
             importlib.reload(mod)  # вернуть прежнее состояние сессии
 
 
+def test_celery_env_rewrite_overrides_conf_properties():
+    """R62 (§26.8): env переписан на инъектированный URL — celery-свойства
+    с env-приоритетом (Settings.broker_url, conf.result_backend) обязаны
+    видеть пароль, иначе consumer-пулы kombu остаются без AUTH.
+
+    Инцидент 23.12 (после R61): префлайт зелёный (пингует broker_url из
+    модуля), а consumer/mingle/gossip строят подключения по
+    app.conf.broker_url — свойству, которое читает os.environ
+    ПЕРВЫМ (celery/app/utils.py), молча переопределяя Celery(broker=...).
+    Симптом: «Cannot connect ... Authentication required» при зелёном
+    префлайте. Проверяем через САМИ свойства celery — регрессия на
+    любую будущую смену приоритетов в celery/kombu.
+    """
+    import importlib
+    import os
+    from unittest.mock import patch
+
+    import celery_app as mod
+
+    with patch.dict(
+        os.environ,
+        {
+            "CELERY_BROKER_URL": "redis://redis:6379/0",
+            "CELERY_RESULT_BACKEND": "redis://redis:6379/1",
+            "REDIS_PASSWORD": "e2e-pass",
+        },
+    ):
+        reloaded = importlib.reload(mod)
+        try:
+            # 1) env переписан на URL с паролем
+            assert os.environ["CELERY_BROKER_URL"] == "redis://:e2e-pass@redis:6379/0"
+            assert os.environ["CELERY_RESULT_BACKEND"] == "redis://:e2e-pass@redis:6379/1"
+            # 2) celery-конфиг идёт через env-приоритетные свойства — и видит пароль
+            assert reloaded.celery_app.conf.broker_url == "redis://:e2e-pass@redis:6379/0"
+            assert reloaded.celery_app.conf.result_backend == "redis://:e2e-pass@redis:6379/1"
+            # 3) split read/write: если заданы — тоже инъекцируются
+            with patch.dict(
+                os.environ,
+                {"CELERY_BROKER_READ_URL": "redis://redis:6379/2"},
+            ):
+                again = importlib.reload(mod)
+                assert (
+                    os.environ["CELERY_BROKER_READ_URL"]
+                    == "redis://:e2e-pass@redis:6379/2"
+                )
+                assert again.celery_app is not None
+        finally:
+            importlib.reload(mod)  # вернуть прежнее состояние сессии
+
+
+def test_env_rewrite_noop_without_password():
+    """R62 (§26.8): без REDIS_PASSWORD перезапись env не нужна и не должна
+    происходить (URL без пароля == исходному env — guard на равенство).
+    Иначе юнит-тесты «загрязняли» бы окружение своими broker-URL.
+    """
+    import importlib
+    import os
+    from unittest.mock import patch
+
+    import celery_app as mod
+
+    marker = "redis://redis:6379/0"
+    with patch.dict(
+        os.environ,
+        {"CELERY_BROKER_URL": marker, "CELERY_RESULT_BACKEND": marker, "REDIS_PASSWORD": ""},
+    ):
+        before = dict(os.environ)
+        reloaded = importlib.reload(mod)
+        try:
+            assert reloaded.broker_url == marker  # инъекция не сработала
+            assert os.environ["CELERY_BROKER_URL"] == marker  # и env не тронут
+            assert os.environ["CELERY_RESULT_BACKEND"] == marker
+            assert os.environ.keys() >= before.keys()
+        finally:
+            importlib.reload(mod)
+
+
 def test_worker_and_beat_preflight_wired():
     """R61 (§26.7): worker_init/beat_init подключены к redis-preflight.
 
