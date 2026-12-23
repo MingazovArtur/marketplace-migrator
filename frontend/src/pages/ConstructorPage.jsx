@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import Button from '../components/common/Button';
 import Icon from '../components/icons';
@@ -39,6 +40,7 @@ const ConstructorPage = ({
   onNotify = () => {},
   onExport,
 }) => {
+  const navigate = useNavigate();
   const c = useConstructor({ isAuthenticated, onNotify });
   const [openGroups, setOpenGroups] = useState({});
 
@@ -137,10 +139,10 @@ const ConstructorPage = ({
               }
               onClick={() => {
                 if (hasKaspiToken) {
-                  window.location.hash = '#/kaspi';
+                  navigate('/kaspi');
                   onNotify('Выберите карточки и нажмите DRY-RUN на странице Kaspi');
                 } else {
-                  window.location.hash = '#/kaspi';
+                  navigate('/kaspi');
                   onNotify('Сначала сохраните токен Kaspi API (карточка «Токен» на странице Kaspi)');
                 }
               }}

@@ -43,7 +43,7 @@ const ProductsPage = ({
   onPhotos,
   onExport,
   onImport,
-  onStartWizard,
+  onOpenConstructor,
 }) => {
   const queryClient = useQueryClient();
 
@@ -539,14 +539,15 @@ const ProductsPage = ({
           </div>
         </div>
       ) : !products.length ? (
+        /* ТЗ 14.4: empty-state каталога — две CTA: импорт-мастер и конструктор */
         <EmptyState
           icon={<Icon name="layers" size={56} />}
-          title="Товаров пока нет"
-          description="Импортируйте товары из файла или по API-ключу площадки-источника."
-          actionLabel={onImport ? 'Импортировать' : undefined}
+          title="Пока нет товаров"
+          description="Импортируйте каталог файлом или по API — или соберите первую карточку вручную."
+          actionLabel={onImport ? 'Импортировать каталог' : undefined}
           onAction={onImport}
-          secondaryLabel={onStartWizard ? 'Мастер первой миграции' : undefined}
-          onSecondary={onStartWizard}
+          secondaryLabel={onOpenConstructor ? 'Собрать карточку вручную' : undefined}
+          onSecondary={onOpenConstructor}
         />
       ) : (
         <ProductsTable

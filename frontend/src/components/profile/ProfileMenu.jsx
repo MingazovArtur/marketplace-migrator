@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Icon from '../icons';
 import { api } from '../../api';
 import SyncSettingsBlock from './SyncSettingsBlock';
+import PlatformConnections from './PlatformConnections';
 
 const STATUS_CLS = {
   success: 'badge-success',
@@ -15,7 +16,7 @@ const STATUS_SIGN = {
   error: '✕',
 };
 
-const ProfileMenu = ({ user, onLogout, onOpenHistory }) => {
+const ProfileMenu = ({ user, onLogout, onOpenHistory, onNotify }) => {
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState([]);
   const [notif, setNotif] = useState(null); // ✅ v5: настройки уведомлений
@@ -138,6 +139,9 @@ const ProfileMenu = ({ user, onLogout, onOpenHistory }) => {
 
           {/* Коммит 15: синхронизация Kaspi + Telegram (opt-in) */}
           <SyncSettingsBlock onNotify={() => {}} />
+
+          {/* ТЗ 14.2: подключения площадок — общий блок без отдельных меню */}
+          <PlatformConnections variant="dropdown" onNotify={onNotify} />
 
           {/* Действия */}
           <div className="profile-dd-actions">

@@ -3685,3 +3685,213 @@ tr.selected td:first-child {
   background: rgba(16, 185, 129, 0.15);
   color: #10b981;
 }
+
+/* ==================== ТЗ 14.2: Uzum как обычная площадка ==================== */
+
+/* Маленький чип «бета» — только у API-режима выгрузки Uzum (не на всю страницу) */
+.beta-chip {
+  display: inline-block;
+  margin-left: 0.45rem;
+  padding: 0.08rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  font-size: 0.7rem;
+  font-weight: 700;
+  vertical-align: middle;
+  cursor: help;
+}
+
+[data-theme='dark'] .beta-chip {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+/* Свёрнутый блок «Детали для поддержки»: технические детали (X-Request-Id,
+ * код ответа, время, задержки) — только здесь, вне основного текста */
+.support-details {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.support-details summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-muted);
+}
+
+.support-details[open] summary {
+  margin-bottom: 0.35rem;
+}
+
+.support-details-note {
+  margin: 0.35rem 0;
+  color: var(--text-secondary);
+}
+
+.support-details-list {
+  margin: 0.25rem 0;
+  padding-left: 1.2rem;
+}
+
+.support-details-copy {
+  margin-top: 0.45rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.3rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #cfd4e0);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.support-details-copy:hover {
+  border-color: var(--accent-primary, #6366f1);
+}
+
+/* Блок «Подключения площадок»: карточки полос в профиле и inline-версия */
+.platform-connections {
+  width: 100%;
+}
+
+.platform-connections-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.platform-connection-card.compact {
+  padding: 0.9rem 1rem;
+}
+
+.platform-connections--inline .platform-connection-card {
+  margin: 0;
+}
+
+/* Write-панель Uzum, встроенная в модалку выгрузки (API-режим) */
+.uzum-write-embedded {
+  border-top: 1px solid var(--border-color, #e3e6ef);
+  padding-top: 0.9rem;
+  margin-top: 0.25rem;
+}
+
+/* ==================== ТЗ 14.3: Аналитика — один раздел ==================== */
+
+/* Вкладки «Обзор» / «Качество каталога»: обе смонтированы, неактивная скрыта
+ * display:none — сохраняется скролл и состояние данных при возврате */
+.analytics-tab-hidden {
+  display: none;
+}
+
+.analytics-tab-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+  margin: 0 0 0.9rem;
+}
+
+/* Быстрые действия вкладки «Обзор»: переносятся на новую строку,
+ * не обрезаются */
+.analytics-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+/* Мобильная ширина: вкладки — сегмент-контрол на всю строку сверху,
+ * контент — один столбец */
+@media (max-width: 640px) {
+  .analytics-tabs {
+    width: 100%;
+    display: flex;
+  }
+
+  .analytics-tabs .toggle-btn {
+    flex: 1;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .analytics-quick-actions .btn,
+  .analytics-quick-actions button {
+    flex: 1 1 auto;
+  }
+}
+
+/* ==================== ТЗ 14.4: импорт — мастер в «Товарах» ==================== */
+
+/* CTA «Перейти в Маппинг» после импорта с незавершённым маппингом */
+.mapping-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.mapping-cta-btn {
+  font: inherit;
+  font-weight: 700;
+  padding: 0.45rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  background: rgba(34, 197, 94, 0.12);
+  color: var(--accent-success, #22c55e);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mapping-cta-btn:hover {
+  background: rgba(34, 197, 94, 0.2);
+}
+
+/* Мастер импорта: подзаголовок, вкладки-сегмент, «рекомендуемый»-чип */
+.modal-subtitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.import-master-tabs {
+  margin: 0 0 1rem;
+  flex-wrap: wrap;
+}
+
+.import-master-recommend {
+  margin-left: 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  opacity: 0.75;
+}
+
+.import-master-help-link {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* Мобильная ширина: мастер — один столбец, вкладки сегмент-контролом */
+@media (max-width: 640px) {
+  .import-master-tabs {
+    width: 100%;
+    display: flex;
+  }
+
+  .import-master-tabs .toggle-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .import-master-tabs .import-master-recommend {
+    display: none;
+  }
+}

@@ -144,7 +144,7 @@ const HistoryView = () => {
         title="История операций пуста"
         description="Здесь будут отображаться все ваши импорты, миграции и выгрузки. Импортируйте первый файл — и журнал заполнится."
         actionLabel="Перейти к импорту"
-        onAction={() => navigate('/')}
+        onAction={() => navigate('/products?import=1')}
         secondaryLabel="Как это работает"
         onSecondary={() => navigate('/help')}
       />

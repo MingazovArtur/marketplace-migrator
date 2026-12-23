@@ -4,6 +4,8 @@ import Icon from '../icons';
 import { PLATFORMS } from '../../utils/platformUtils';
 import { api } from '../../api';
 import { GAP_LABELS, BLOCKING_GAP_FIELDS } from '../../constants/gaps';
+import { hintFor, YML_PLACEHOLDER } from '../../utils/importHints';
+
 import { completeWizard, dismissWizardForSession } from './firstMigrationStorage';
 
 /**
@@ -35,17 +37,6 @@ const STEPS = [
   { id: 'migrate', label: 'Перенос' },
   { id: 'done', label: 'Готово' },
 ];
-
-const HINTS = {
-  ozon: 'Тест: test:test · Реальный API: CLIENT_ID:API_KEY',
-  wildberries: 'Тест: mock_wb_key (демо-режим)',
-  yandex: 'Тест: test:test · API: campaign_id:oauth_token · или ссылка на YML-фид',
-  magnit:
-    'Магнит Маркет: только XLSX из личного кабинета, лист «SKU». Цен в файле нет — задайте их после импорта.',
-  megamarket: 'Мегамаркет: ссылка на YML-фид или XLSX/CSV из личного кабинета.',
-  holodilnik: 'Холодильник.ру: ссылка на YML-фид или прайс-лист XLSX/CSV.',
-  aliexpress: 'AliExpress: ссылка на YML-фид или XLSX/CSV шаблона массовых операций.',
-};
 
 /* Нормализация кадров SSE-прогресса — как в BatchMigrateModal (единый контракт) */
 const normalize = (p) => {
@@ -536,7 +527,7 @@ const FirstMigrationWizard = ({ isOpen, onClose, onNotify, onImported, initialPr
                   <span className="hint-icon">
                     <Icon name="info" size={18} />
                   </span>
-                  <p>{HINTS[sourcePlatform] || HINTS.ozon}</p>
+                  <p>{hintFor(sourcePlatform)}</p>
                 </div>
                 <label className="form-label">Ключ или ссылка</label>
                 <input
@@ -547,7 +538,7 @@ const FirstMigrationWizard = ({ isOpen, onClose, onNotify, onImported, initialPr
                     setAuthKey(e.target.value);
                     setKeyError('');
                   }}
-                  placeholder="test:test или https://.../yml.xml"
+                  placeholder={YML_PLACEHOLDER}
                 />
                 {keyError && <div className="input-error-message">{keyError}</div>}
               </>
@@ -559,7 +550,7 @@ const FirstMigrationWizard = ({ isOpen, onClose, onNotify, onImported, initialPr
                       <span className="hint-icon">
                         <Icon name="info" size={18} />
                       </span>
-                      <p>{HINTS[sourcePlatform] || HINTS.ozon}</p>
+                      <p>{hintFor(sourcePlatform)}</p>
                     </div>
                     <div
                       className={`drop-zone ${isDragging ? 'dragging' : ''}`}

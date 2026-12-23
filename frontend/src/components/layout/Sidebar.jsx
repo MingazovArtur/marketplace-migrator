@@ -7,16 +7,22 @@ import Icon from '../icons';
  * Пути 1:1 повторяют старые id вкладок, так что сохранение последней
  * вкладки (localStorage 'marketplace_active_view') остаётся совместимым. */
 const NAV = [
-  { to: '/dashboard', label: 'Дашборд', icon: 'dashboard' },
+  // ТЗ 14.3: пункт «Дашборд» удалён — сводка переехала вкладкой «Обзор»
+  // в раздел «Аналитика» (/analytics?tab=overview), закладки /dashboard
+  // редиректят туда же.
   { to: '/products', label: 'Товары', icon: 'products' },
   { to: '/constructor', label: 'Конструктор', icon: 'constructor' }, // Коммит 16: карточка с нуля
-  { to: '/import', label: 'Импорт', icon: 'import' },
+  // ТЗ 14.4: пункт «Импорт» удалён — мастер импорта открывается из «Товаров»
+  // (кнопка «Импорт», empty-state, /products?import=1); закладки /import
+  // редиректят туда же.
   { to: '/mapping', label: 'Маппинг', icon: 'mapping' },
   { to: '/specs', label: 'Спецификации', icon: 'layers' },
   { to: '/templates', label: 'Шаблоны', icon: 'template' }, // ✅ управление эталонами Ozon
   { to: '/history', label: 'История', icon: 'history' },
-  { to: '/analytics', label: 'Аналитика', icon: 'report' }, // заполненность/категории/правки
-  { to: '/uzum-api', label: 'Uzum API', icon: 'report' }, // Коммит 14: цены/остатки Uzum (бета)
+  { to: '/analytics', label: 'Аналитика', icon: 'report' }, // Обзор + Качество каталога (ТЗ 14.3)
+  // ТЗ 14.2: пункт «Uzum API» удалён — Uzum работает через общий флоу
+  // выгрузки (модалка: файл для кабинета | обновление цен/остатков по API),
+  // подключение ключа — в профиле «Подключения площадок».
 ];
 
 // Разделы только для админа, вставляются сразу после «Спецификаций»:

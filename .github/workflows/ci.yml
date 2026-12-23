@@ -142,6 +142,16 @@ jobs:
       - name: Гейт: нет хэш-ссылок в src (литерал #/)
         run: node tools/check-no-hash-links.mjs
 
+      # ТЗ 14.2 «Uzum как обычная площадка»: технические строки (X-Request-Id,
+      # контракт-тест, DRY-RUN, SKU_UPDATE, confirm_guards, ledger) — только в
+      # свёрнутом блоке «Детали для поддержки»; литералы удалённых маршрутов —
+      # только в редирект-маппинге App.jsx.
+      - name: Гейт: Uzum plain-copy (ТЗ 14.2)
+        run: node tools/check-uzum-plain-copy.mjs
+
+      - name: Гейт: мёртвые маршруты только в редирект-маппинге
+        run: node tools/check-dead-routes.mjs
+
       - name: Гейт: SEO-статика + артефакт redirect-скрипта (index.html ↔ карта ↔ CSP)
         run: node tools/seo/build.mjs
 
@@ -174,6 +184,11 @@ jobs:
 
       - name: Сборка (vite build)
         run: npm run build
+
+      # ТЗ 14.4: тестовые ключи — dev-подсказки; прод-бандл не должен их
+      # содержать (гейт по собранным assets, после vite build).
+      - name: Гейт: тест-ключи не попадают в прод-бандл (ТЗ 14.4)
+        run: node tools/check-no-testkey-in-bundle.mjs
 
   docker:
     name: Docker — сборка прод-образов

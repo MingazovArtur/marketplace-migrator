@@ -4,6 +4,9 @@ import Icon from '../icons';
 import PreexportChecklist from './PreexportChecklist';
 import { PLATFORMS } from '../../utils/platformUtils';
 import { api } from '../../api';
+import useUzumKeyStatus from '../../hooks/useUzumKeyStatus';
+import UzumWritePanel from '../uzum/UzumWritePanel';
+import PlatformConnections from '../profile/PlatformConnections';
 
 const STATUS_OPTIONS = [
   { value: 'success', label: 'Только успешные' },
@@ -83,8 +86,20 @@ const formatDefaultsResult = (res) => {
   );
 };
 
-const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, selectedIds = [] }) => {
-  const [platform, setPlatform] = useState('ozon');
+const ExportModal = ({
+  isOpen,
+  onClose,
+  onExport,
+  loading,
+  onOpenTemplates,
+  selectedIds = [],
+  initialPlatform = null,
+  onNotify,
+}) => {
+  const [platform, setPlatform] = useState(initialPlatform || 'ozon');
+  // ТЗ 14.2: режим выгрузки Uzum — файл для кабинета (создание карточек)
+  // или обновление цен/остатков по API (для уже размещённых SKU)
+  const [uzumMode, setUzumMode] = useState('file');
   const [status, setStatus] = useState('success');
   const [onlySelected, setOnlySelected] = useState(selectedIds.length > 0);
   const [preview, setPreview] = useState(null);
@@ -99,6 +114,8 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
   const [defaultsResult, setDefaultsResult] = useState(null);
   // ✅ v4: инкрементальный экспорт — только изменённые с последней выгрузки
   const [changedSince, setChangedSince] = useState(false);
+  // ТЗ 14.2: состояние BYO-ключа Uzum — для встраивания API-режима в модалку
+  const uzumKey = useUzumKeyStatus();
 
   const activeIds = useMemo(
     () => (onlySelected && selectedIds.length > 0 ? selectedIds : null),
@@ -180,11 +197,19 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
     }
   }, [isOpen, selectedIds]);
 
+  // ТЗ 14.2: предвыбранная площадка (?target=uzum) подставляется при открытии
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && initialPlatform) setPlatform(initialPlatform);
+  }, [isOpen, initialPlatform]);
+
+  // В API-режиме Uzum превью файловой полосы не грузим
+  const isUzumApiMode = platform === 'uzum' && uzumMode === 'api';
+
+  useEffect(() => {
+    if (isOpen && !isUzumApiMode) {
       loadPreview();
     }
-  }, [isOpen, loadPreview]);
+  }, [isOpen, loadPreview, isUzumApiMode]);
 
   useEffect(() => {
     setDownloaded(false);
@@ -292,7 +317,7 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
         </div>
 
         {/* Переключатель: выгружать только отмеченные в таблице товары */}
-        {selectedIds.length > 0 && (
+        {!isUzumApiMode && selectedIds.length > 0 && (
           <label
             className="bulk-check"
             style={{
@@ -316,7 +341,7 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
         )}
 
         {/* ✅ v4: инкрементальный экспорт — только изменённые с последней выгрузки */}
-        {!activeIds && (
+        {!isUzumApiMode && !activeIds && (
           <label
             className="bulk-check"
             style={{
@@ -362,33 +387,86 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
               ))}
             </select>
           </div>
-          <div>
-            <label className="form-label">Статус товаров:</label>
-            <select
-              className="form-input"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              disabled={onlySelected && selectedIds.length > 0}
-              title={
-                onlySelected && selectedIds.length > 0
-                  ? 'Выгружаются выбранные чекбоксами товары независимо от статуса'
-                  : ''
-              }
-            >
-              {STATUS_OPTIONS.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="export-controls-btn">
-            <Button variant="outline" onClick={handleTemplate}>
-              <Icon name="template" size={16} /> Шаблон
-            </Button>
-          </div>
+          {!isUzumApiMode && (
+            <div>
+              <label className="form-label">Статус товаров:</label>
+              <select
+                className="form-input"
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+                disabled={onlySelected && selectedIds.length > 0}
+                title={
+                  onlySelected && selectedIds.length > 0
+                    ? 'Выгружаются выбранные чекбоксами товары независимо от статуса'
+                    : ''
+                }
+              >
+                {STATUS_OPTIONS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {!isUzumApiMode && (
+            <div className="export-controls-btn">
+              <Button variant="outline" onClick={handleTemplate}>
+                <Icon name="template" size={16} /> Шаблон
+              </Button>
+            </div>
+          )}
         </div>
 
+        {/* ТЗ 14.2: переключатель режима Uzum — файл для кабинета (создание
+            карточек) | обновление цен и остатков по API (для размещённых SKU).
+            Чип «бета» — только у API-режима. */}
+        {platform === 'uzum' && !uzumKey.disabled && (
+          <div className="card" style={{ padding: '0.9rem 1rem', marginBottom: '0.75rem' }}>
+            <div className="import-method-toggle" style={{ margin: '0 0 0.6rem' }}>
+              <button
+                type="button"
+                className={`toggle-btn ${uzumMode === 'file' ? 'active' : ''}`}
+                onClick={() => setUzumMode('file')}
+              >
+                <Icon name="file" size={16} /> Файл для кабинета
+              </button>
+              <button
+                type="button"
+                className={`toggle-btn ${uzumMode === 'api' ? 'active' : ''}`}
+                onClick={() => setUzumMode('api')}
+              >
+                <Icon name="key" size={16} /> Обновить цены и остатки по API
+                <span
+                  className="beta-chip"
+                  title="Режим обновляется по обратной связи; файл работает как обычно"
+                >
+                  бета
+                </span>
+              </button>
+            </div>
+            <p
+              style={{
+                margin: '0 0 0.75rem',
+                color: 'var(--text-secondary)',
+                fontSize: '0.85rem',
+              }}
+            >
+              По API обновляются цены и остатки товаров, которые уже есть в вашем кабинете Uzum.
+              Новые карточки создаются файлом.
+            </p>
+            {uzumMode === 'api' &&
+              (uzumKey.hasKey ? (
+                <UzumWritePanel embedded onNotify={onNotify} />
+              ) : (
+                <PlatformConnections variant="inline" platforms={['uzum']} onNotify={onNotify} />
+              ))}
+          </div>
+        )}
+
+        {/* ТЗ 14.2: ниже — файловая полоса; в API-режиме Uzum она скрыта целиком */}
+        {!isUzumApiMode && (
+          <>
         {/* Статус эталонов выбранной площадки */}
         {Object.keys(categoryCounts).length > 0 && (
           <div className="card" style={{ padding: '0.9rem 1rem', marginBottom: '0.75rem' }}>
@@ -747,22 +825,27 @@ const ExportModal = ({ isOpen, onClose, onExport, loading, onOpenTemplates, sele
           </div>
         )}
 
-        <div className="modal-actions">
-          <Button variant="outline" onClick={onClose}>
-            Отмена
-          </Button>
-          <Button onClick={handleDownload} disabled={downloaded || loading || downloadable === 0}>
-            {downloaded ? (
-              <>
-                <Icon name="check" size={16} /> Файл скачан
-              </>
-            ) : (
-              <>
-                <Icon name="export" size={16} /> Скачать файл ({downloadable})
-              </>
-            )}
-          </Button>
-        </div>
+          </>
+        )}
+
+        {!isUzumApiMode && (
+          <div className="modal-actions">
+            <Button variant="outline" onClick={onClose}>
+              Отмена
+            </Button>
+            <Button onClick={handleDownload} disabled={downloaded || loading || downloadable === 0}>
+              {downloaded ? (
+                <>
+                  <Icon name="check" size={16} /> Файл скачан
+                </>
+              ) : (
+                <>
+                  <Icon name="export" size={16} /> Скачать файл ({downloadable})
+                </>
+              )}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

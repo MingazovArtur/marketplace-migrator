@@ -18,7 +18,6 @@ import AuthModal from './components/auth/AuthModal';
 import Alert from './components/common/Alert';
 import Button from './components/common/Button';
 import Icon from './components/icons';
-import StatsGrid from './components/products/StatsGrid';
 import ImportModal from './components/import/ImportModal';
 import MigrateModal from './components/migration/MigrateModal';
 import BatchMigrateModal from './components/migration/BatchMigrateModal';
@@ -28,8 +27,8 @@ import VariantsModal from './components/products/VariantsModal';
 import PhotosModal from './components/products/PhotosModal';
 import EmailVerificationBanner from './components/layout/EmailVerificationBanner';
 import { api } from './api';
+import { PLATFORMS } from './utils/platformUtils';
 import './App.css';
-import EmptyState from './components/common/EmptyState';
 import OnboardingTour from './components/onboarding/OnboardingTour';
 import FirstMigrationWizard from './components/onboarding/FirstMigrationWizard';
 import {
@@ -44,7 +43,6 @@ import ProductsPage from './pages/ProductsPage';
  * остаются в главном чанке: они нужны сразу после логина. */
 const CategoryMapping = lazy(() => import('./CategoryMapping'));
 const HistoryView = lazy(() => import('./components/history/HistoryView'));
-const StatsDashboard = lazy(() => import('./components/dashboard/StatsDashboard'));
 const SpecsPage = lazy(() => import('./pages/SpecsPage'));
 const SpecsMonitorPage = lazy(() => import('./pages/SpecsMonitorPage'));
 const TemplatesPage = lazy(() => import('./pages/TemplatesPage'));
@@ -73,7 +71,9 @@ const PublicDemoPage = lazy(() => import('./components/public/PublicDemoPage'));
 const ConstructorPage = lazy(() => import('./pages/ConstructorPage'));
 /* Коммит 11 (Kaspi): файловая полоса — снапшот каталога, матчинг, прайс-лист */
 const KaspiPage = lazy(() => import('./pages/KaspiPage'));
-const UzumApiPage = lazy(() => import('./pages/UzumApiPage')); // Коммит 14: Uzum Seller API (бета)
+/* ТЗ 14.2: отдельная страница Uzum API удалена — единый флоу выгрузки в
+ * модалке (файл + API-режим), подключение ключа — в блоке «Подключения
+ * площадок» (профиль) и inline в модалке выгрузки. */
 /* Токен демо-сессии (sessionStorage) — читаем в App и AuthModal (Коммит 5) */
 import { TOKEN_STORAGE_KEY } from './hooks/usePublicPreview';
 
@@ -89,76 +89,13 @@ const ViewFallback = () => (
 
 /* ==================== Представления рабочих маршрутов ==================== */
 
-const DashboardView = ({ stats, onGoImport }) => {
-  const hasProducts = stats && stats.total > 0;
-  return (
-    <>
-      <header className="header">
-        <div>
-          <h1 className="header-title">Дашборд</h1>
-          <p className="header-subtitle">Обзор миграции товаров</p>
-        </div>
-      </header>
-      {hasProducts ? (
-        <>
-          <StatsGrid stats={stats} />
-          <Suspense fallback={<ViewFallback />}>
-            <StatsDashboard />
-          </Suspense>
-        </>
-      ) : (
-        <EmptyState
-          icon={<Icon name="dashboard" size={48} />}
-          title="Статистика появится после первой операции"
-          description="Импортируйте товары — и дашборд покажет сводку по статусам и источникам."
-          actionLabel="Перейти к импорту"
-          onAction={onGoImport}
-        />
-      )}
-    </>
-  );
-};
+/* ТЗ 14.3: «Дашборд» объединён с «Аналитикой» — вкладка «Обзор» внутри
+ * AnalyticsPage (счётчики + лента + быстрые действия); отдельного
+ * DashboardView больше нет. */
 
-const ImportView = ({ onOpenImportModal }) => (
-  <>
-    <header className="header">
-      <div>
-        <h1 className="header-title">Импорт товаров</h1>
-        <p className="header-subtitle">Загрузка карточек из файлов или по API</p>
-      </div>
-    </header>
-    <div className="import-quick-actions">
-      <div
-        className="card import-card"
-        role="button"
-        tabIndex={0}
-        onClick={onOpenImportModal}
-        onKeyDown={(e) => e.key === 'Enter' && onOpenImportModal()}
-      >
-        <div className="import-card-icon">
-          <Icon name="import" size={44} />
-        </div>
-        <h3>Из Excel / CSV</h3>
-        <p>Рекомендуемый способ: выгрузка из кабинета Ozon, WB, Яндекс Маркет или Магнит Маркет</p>
-        <Button>Выбрать файл</Button>
-      </div>
-      <div
-        className="card import-card"
-        role="button"
-        tabIndex={0}
-        onClick={onOpenImportModal}
-        onKeyDown={(e) => e.key === 'Enter' && onOpenImportModal()}
-      >
-        <div className="import-card-icon">
-          <Icon name="key" size={44} />
-        </div>
-        <h3>По API ключу / YML</h3>
-        <p>Ozon, Wildberries, Яндекс Маркет. Тест-ключ: test:test</p>
-        <Button>Ввести ключ</Button>
-      </div>
-    </div>
-  </>
-);
+/* ТЗ 14.4: страница «Импорт» удалена — единый мастер импорта открывается
+ * поверх списка «Товаров» (кнопка «Импорт», empty-state, ?import=1); сам
+ * мастер = ImportModal с вкладками Файл/API-ключ/YML-фид. */
 
 /* Публичные маршруты с query-параметрами (token из ссылки из письма) */
 const VerifyEmailRoute = () => {
@@ -190,6 +127,7 @@ const ResetPasswordRoute = () => {
  * 1:1 совпадают с именами маршрутов). */
 const KNOWN_VIEWS = [
   'dashboard',
+  'analytics',
   'products',
   'import',
   'mapping',
@@ -198,6 +136,17 @@ const KNOWN_VIEWS = [
   'templates',
   'history',
 ];
+
+/* ТЗ 14.2/14.3/14.4: сохранённые значения «последней вкладки», ссылающиеся
+ * на удалённые маршруты, маппятся в актуальные адреса при входе
+ * (bookmark-совместимость). Единственное место во frontend/src, где
+ * допустимы литералы удалённых маршрутов — редирект-маппинги (гейт
+ * tools/check-dead-routes.mjs). */
+const LEGACY_VIEW_REDIRECTS = {
+  'uzum-api': '/products?target=uzum',
+  dashboard: '/analytics?tab=overview', // ТЗ 14.3
+  import: '/products?import=1', // ТЗ 14.4
+};
 
 function App() {
   const navigate = useNavigate();
@@ -215,6 +164,7 @@ function App() {
   // данные, а не застарелый результат useMemo.
   const getHomeRedirect = () => {
     const saved = localStorage.getItem('marketplace_active_view');
+    if (saved && LEGACY_VIEW_REDIRECTS[saved]) return LEGACY_VIEW_REDIRECTS[saved];
     return `/${KNOWN_VIEWS.includes(saved) ? saved : 'products'}`;
   };
 
@@ -229,6 +179,8 @@ function App() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showBatchModal, setShowBatchModal] = useState(false);
+  // ТЗ 14.2: площадка, предвыбранная в модалке выгрузки (?target=<platform>)
+  const [exportInitialPlatform, setExportInitialPlatform] = useState(null);
   // ✅ Храним сам объект товара (свежий из строки таблицы), а не только ID:
   // у App свой кэш-список (useProducts, первые 50), который мог не обновиться —
   // раньше для товара вне этой выборки модалка вообще не открывалась,
@@ -241,6 +193,33 @@ function App() {
   const [editVariantsProduct, setEditVariantsProduct] = useState(null);
   const [editPhotosProduct, setEditPhotosProduct] = useState(null);
   const [editLogisticsProduct, setEditLogisticsProduct] = useState(null);
+
+  /* ==================== ТЗ 14.2/14.4: query-параметры /products ====================
+   * Единый вход в мастера поверх списка товаров: target=<platform> | export=1
+   * открывает модалку выгрузки (target подставляет площадку), import=1 —
+   * мастер импорта. Параметры чистим сразу (replace): рефреш или шаринг
+   * ссылки не должны переоткрывать мастера. */
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const params = new URLSearchParams(location.search);
+    const target = params.get('target');
+    const exportFlag = params.get('export');
+    const importFlag = params.get('import');
+    if (!target && !exportFlag && !importFlag) return;
+    if (target && PLATFORMS.some((p) => p.id === target)) {
+      setExportInitialPlatform(target);
+      setShowExportModal(true);
+    } else if (exportFlag) {
+      setExportInitialPlatform(null);
+      setShowExportModal(true);
+    }
+    if (importFlag) setShowImportModal(true);
+    params.delete('target');
+    params.delete('export');
+    params.delete('import');
+    const rest = params.toString();
+    navigate(`${location.pathname}${rest ? `?${rest}` : ''}`, { replace: true });
+  }, [isAuthenticated, location.pathname, location.search, navigate]);
 
   // ==================== Эффекты ====================
   useEffect(() => {
@@ -257,6 +236,7 @@ function App() {
       setShowImportModal(false);
       setShowExportModal(false);
       setShowBatchModal(false);
+      setMappingCta(false);
       setMigrateTarget(null);
       setEditAttributesProduct(null);
       setEditVariantsProduct(null);
@@ -297,6 +277,23 @@ function App() {
   }, [queryClient]);
 
   // ==================== Обработчики импорта ====================
+  /* ТЗ 14.4: после коммита — тост «Импортировано N товаров», переход в
+   * список; если есть категории без маппинга — CTA «Перейти в Маппинг»
+   * (источник: getCategoryAnalytics.mapped_pct, единственный доступный
+   * клиенту сигнал «незавершённого маппинга»). */
+  const [mappingCta, setMappingCta] = useState(false);
+
+  const afterImportCommit = useCallback(async () => {
+    await refreshAll();
+    if (location.pathname !== '/products') navigate('/products');
+    try {
+      const cats = await api.getCategoryAnalytics();
+      setMappingCta((cats.categories || []).some((c) => !(c.mapped_pct > 0)));
+    } catch {
+      setMappingCta(false);
+    }
+  }, [refreshAll, navigate, location.pathname]);
+
   const handleImport = useCallback(
     async (fullKey) => {
       try {
@@ -304,7 +301,7 @@ function App() {
         if (data.success) {
           setMessage(`✅ Импортировано ${data.imported} товаров${data.is_mock ? ' (тест)' : ''}`);
           setShowImportModal(false);
-          await refreshAll();
+          await afterImportCommit();
         } else {
           setMessage('❌ Ошибка импорта: ' + (data.detail || 'неизвестно'));
         }
@@ -312,7 +309,7 @@ function App() {
         setMessage('❌ ' + e.message);
       }
     },
-    [refreshAll]
+    [refreshAll, afterImportCommit]
   );
 
   const handleFileImport = useCallback(
@@ -324,7 +321,7 @@ function App() {
           if (data.updated) msg += ` · обновлено: ${data.updated}`;
           setMessage(msg);
           setShowImportModal(false);
-          await refreshAll();
+          await afterImportCommit();
         } else {
           setMessage('❌ ' + (data.detail || 'Ошибка импорта'));
         }
@@ -332,7 +329,7 @@ function App() {
         setMessage('❌ ' + e.message);
       }
     },
-    [refreshAll]
+    [refreshAll, afterImportCommit]
   );
 
   // ==================== Обработчики миграции ====================
@@ -628,15 +625,10 @@ function App() {
           />
           {/* Легаси-путь анонимного превью — всегда в актуальное демо */}
           <Route path="/preview" element={<Navigate to="/demo" replace />} />
-          {/* Коммит 14: Uzum Seller API (бета) — анониму объяснение + вход */}
-          <Route
-            path="/uzum-api"
-            element={
-              <Suspense fallback={<ViewFallback />}>
-                <UzumApiPage isAuthenticated={false} onOpenAuth={openAuth} onNotify={setMessage} />
-              </Suspense>
-            }
-          />
+          {/* ТЗ 14.2: отдельной страницы Uzum API больше нет — старые deep-links
+              (и любые сохранённые ссылки) уводятся в единый флоу выгрузки:
+              /products?target=uzum (гостя дальше встречает общий вход). */}
+          <Route path="/uzum-api" element={<Navigate to="/products?target=uzum" replace />} />
           {/* ✅ Коммит 11: Kaspi файловая полоса (аноним — объяснение + вход,
               SEO-CTA /app/kaspi ведёт сюда) */}
           <Route
@@ -707,6 +699,7 @@ function App() {
         onOpenAuth={openAuth}
         onLogout={handleLogout}
         onOpenHistory={() => navigate('/history')}
+        onNotify={setMessage}
       />
 
       <EmailVerificationBanner user={user} />
@@ -716,16 +709,37 @@ function App() {
         <Sidebar theme={theme} setTheme={setTheme} isAdmin={user?.role === 'admin'} />
         <main className="main-content" data-onboarding="welcome">
           <Alert message={message} onClose={() => setMessage('')} />
+          {/* ТЗ 14.4: CTA «Перейти в Маппинг» после импорта с незавершённым
+              маппингом категорий */}
+          {mappingCta && (
+            <div className="alert alert-success mapping-cta" role="status">
+              <div>
+                Есть категории без маппинга — сопоставьте их с категориями площадки,
+                и миграция будет точнее.
+              </div>
+              <button
+                type="button"
+                className="mapping-cta-btn"
+                onClick={() => {
+                  setMappingCta(false);
+                  navigate('/mapping');
+                }}
+              >
+                Перейти в Маппинг →
+              </button>
+            </div>
+          )}
           <Routes>
             <Route path="/" element={<Navigate to={getHomeRedirect()} replace />} />
-            <Route
-              path="/dashboard"
-              element={<DashboardView stats={stats} onGoImport={() => navigate('/import')} />}
-            />
-            <Route
-              path="/import"
-              element={<ImportView onOpenImportModal={() => setShowImportModal(true)} />}
-            />
+            {/* ТЗ 14.3: «Дашборд» + «Аналитика» → один раздел; закладка
+                /dashboard редиректит в Обзор (bookmark-совместимость).
+                «Дашборд» удалён из дерева, «Аналитика» активна для обеих
+                вкладок (?tab=overview|quality). */}
+            <Route path="/dashboard" element={<Navigate to="/analytics?tab=overview" replace />} />
+            {/* ТЗ 14.4: импорт — мастер в «Товарах», не пункт меню. /import
+                (и сохранённые query-варианты) → /products?import=1: параметр
+                открывает мастер поверх списка и сразу очищается. */}
+            <Route path="/import" element={<Navigate to="/products?import=1" replace />} />
             <Route
               path="/mapping"
               element={
@@ -787,7 +801,7 @@ function App() {
                   onPhotos={handleEditPhotos}
                   onExport={handleOpenExport}
                   onImport={() => setShowImportModal(true)}
-                  onStartWizard={() => setShowWizard(true)}
+                  onOpenConstructor={() => navigate('/constructor')}
                 />
               }
             />
@@ -814,21 +828,27 @@ function App() {
                 </Suspense>
               }
             />
-            {/* Коммит 14: Uzum Seller API (бета) — BYO-ключ, dry-run, цены/остатки */}
-            <Route
-              path="/uzum-api"
-              element={
-                <Suspense fallback={<ViewFallback />}>
-                  <UzumApiPage isAuthenticated onNotify={setMessage} />
-                </Suspense>
-              }
-            />
+            {/* ТЗ 14.2: страница Uzum API удалена — deep-link уходит в единый
+                флоу выгрузки (?target=uzum открывает модалку с предвыбранным
+                Uzum: файл для кабинета или обновление цен/остатков по API). */}
+            <Route path="/uzum-api" element={<Navigate to="/products?target=uzum" replace />} />
             {/* Аналитика селлера — всем авторизованным */}
             <Route
               path="/analytics"
               element={
                 <Suspense fallback={<ViewFallback />}>
-                  <AnalyticsPage user={user} onNotify={setMessage} />
+                  <AnalyticsPage user={user} onNotify={setMessage} stats={stats} />
+                </Suspense>
+              }
+            />
+            {/* Баг 1 (фикс): в рабочем режиме не было роута /help — клик по
+                кнопке «Помощь» рядом с профилем ловил catch-all «*» и уводил
+                на /products. Страница справки общая для гостя и юзера. */}
+            <Route
+              path="/help"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <HelpPage />
                 </Suspense>
               }
             />
@@ -884,13 +904,18 @@ function App() {
       />
 
       <ExportModal
-        key={`export-${showExportModal}-${selectedProductIds.join('-')}`}
+        key={`export-${showExportModal}-${selectedProductIds.join('-')}-${exportInitialPlatform ?? ''}`}
         isOpen={showExportModal}
-        onClose={() => setShowExportModal(false)}
+        onClose={() => {
+          setShowExportModal(false);
+          setExportInitialPlatform(null);
+        }}
         onExport={handleExportForPlatform}
         selectedIds={selectedProductIds}
         loading={productsLoading}
         onOpenTemplates={() => navigate('/templates')}
+        initialPlatform={exportInitialPlatform}
+        onNotify={setMessage}
       />
 
       {editLogisticsProduct && (

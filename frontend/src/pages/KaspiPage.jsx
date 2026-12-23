@@ -493,9 +493,21 @@ export default function KaspiPage({ isAuthenticated = false, onOpenAuth, onNotif
                 <p style={{ margin: 0, fontSize: '0.9rem', color: '#4b5261' }}>
                   Загрузите файл в кабинете: Управление товарами → Прайс-лист → «Загрузить прайс-лист»
                   (обновление ~15 минут).{' '}
-                  <a href="#/" onClick={(e) => { e.preventDefault(); download(); }}>
+                  <button
+                    type="button"
+                    onClick={() => download()}
+                    style={{
+                      border: 'none',
+                      background: 'none',
+                      padding: 0,
+                      font: 'inherit',
+                      color: 'var(--accent-primary, #6366f1)',
+                      textDecoration: 'underline',
+                      cursor: 'pointer',
+                    }}
+                  >
                     Скачать повторно
-                  </a>
+                  </button>
                 </p>
               </div>
             )}

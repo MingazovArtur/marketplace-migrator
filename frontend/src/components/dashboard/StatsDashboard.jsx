@@ -109,7 +109,7 @@ const StatsDashboard = () => {
           title={`За последние ${days} дней операций не было`}
           description="Импортируйте товары и выполните первую миграцию — здесь появится сводка по активности, успешности и времени операций."
           actionLabel="Перейти к импорту"
-          onAction={() => navigate('/')}
+          onAction={() => navigate('/products?import=1')}
         />
       </div>
     );

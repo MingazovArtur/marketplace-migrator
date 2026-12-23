@@ -1,16 +1,33 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import Button from '../components/common/Button';
 import EmptyState from '../components/common/EmptyState';
 import Icon from '../components/icons';
+import StatsGrid from '../components/products/StatsGrid';
+import StatsDashboard from '../components/dashboard/StatsDashboard';
 import { api } from '../api';
 
-/* Аналитика селлера на собственных данных:
- * - заполненность полей (критические — без них экспорт невозможен)
- * - срез по категориям: цена/заполненность/маппинг
- * - история правок (bulk_edit_snapshots): активность и последние операции
+/* ТЗ 14.3: один раздел «Аналитика» вместо «Дашборд» + «Аналитика» — один
+ * пункт меню и один mental model «метрики в одном месте»; landing и быстрые
+ * действия сохранены вкладкой «Обзор».
  *
- * Тяжёлые полосы/графики — чистый CSS на переменных темы, без chart-библиотек. */
+ * - Состояние вкладки живёт в URL (?tab=overview|quality, дефолт overview) —
+ *   shareable, переключение без перезагрузки.
+ * - Обе вкладки смонтированы одновременно, неактивная скрыта через
+ *   display:none (класс analytics-tab-hidden): сохраняются скролл и
+ *   состояние данных при возврате.
+ * - «Обзор» = счётчики по статусам + лента операций + быстрые действия
+ *   (Импорт / Выгрузка / Конструктор); заголовок вкладки plain:
+ *   «Что происходит сейчас».
+ * - «Качество каталога» = заполненность/категории/история правок (бывшая
+ *   страница «Аналитика» без изменений по сути) + «Исправить пропуски».
+ *
+ * Данные и эндпоинты не меняются — только фронт-композиция. */
+
+const TABS = [
+  { id: 'overview', label: 'Обзор' },
+  { id: 'quality', label: 'Качество каталога' },
+];
 
 const fmtDate = (iso) => {
   if (!iso) return '—';
@@ -43,7 +60,49 @@ const fill_color = (pct, critical) => {
   return 'var(--accent-primary)';
 };
 
-const AnalyticsPage = () => {
+/* ==================== Вкладка «Обзор» ==================== */
+
+const OverviewTab = ({ stats }) => {
+  const navigate = useNavigate();
+  const hasProducts = stats && stats.total > 0;
+
+  if (!hasProducts) {
+    return (
+      <div className="card">
+        <EmptyState
+          icon={<Icon name="dashboard" size={48} />}
+          title="Статистика появится после первой операции"
+          description="Импортируйте товары — и здесь появится сводка по статусам и площадкам."
+          actionLabel="Перейти к импорту"
+          onAction={() => navigate('/products?import=1')}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <h2 className="analytics-tab-title">Что происходит сейчас</h2>
+      <StatsGrid stats={stats} />
+      <StatsDashboard />
+      <div className="analytics-quick-actions">
+        <Button variant="outline" onClick={() => navigate('/products?import=1')}>
+          <Icon name="import" size={16} /> Импорт
+        </Button>
+        <Button variant="outline" onClick={() => navigate('/products?export=1')}>
+          <Icon name="export" size={16} /> Выгрузка
+        </Button>
+        <Button variant="outline" onClick={() => navigate('/constructor')}>
+          <Icon name="constructor" size={16} /> Конструктор
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+/* ==================== Вкладка «Качество каталога» ==================== */
+
+const QualityTab = () => {
   const navigate = useNavigate();
   const [fill, setFill] = useState(null);
   const [categories, setCategories] = useState([]);
@@ -111,7 +170,7 @@ const AnalyticsPage = () => {
           title="Аналитика появится после первого импорта"
           description="Импортируйте товары из файла или по API-ключу площадки — и здесь появится заполненность полей, срезы по категориям и история правок."
           actionLabel="Перейти к импорту"
-          onAction={() => navigate('/import')}
+          onAction={() => navigate('/products?import=1')}
         />
       </div>
     );
@@ -128,20 +187,6 @@ const AnalyticsPage = () => {
 
   return (
     <div>
-      <header className="header">
-        <div>
-          <h1 className="header-title">Аналитика</h1>
-          <p className="header-subtitle">
-            Заполненность карточек, срезы по категориям и история правок — по вашим товарам
-          </p>
-        </div>
-        <div className="header-actions">
-          <Button variant="outline" onClick={load} disabled={loading} loading={loading}>
-            <Icon name="refresh" size={16} /> Обновить
-          </Button>
-        </div>
-      </header>
-
       {/* ==== KPI ==== */}
       <div className="stats-grid" style={{ marginBottom: '1rem' }}>
         <div className="stat-card">
@@ -173,7 +218,25 @@ const AnalyticsPage = () => {
 
       {/* ==== Заполненность полей ==== */}
       <div className="card" style={{ padding: '1.25rem', marginBottom: '1rem' }}>
-        <h2 style={{ fontSize: '1.05rem', margin: '0 0 0.5rem' }}>Заполненность полей</h2>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+            marginBottom: '0.5rem',
+          }}
+        >
+          <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Заполненность полей</h2>
+          {/* ТЗ 14.3: «Исправить пропуски» ведёт в Товары (фильтра по gap в
+              этом коммите не добавляем — его ещё нет) */}
+          <Button variant="outline" size="small" onClick={() => navigate('/products')}>
+            <Icon name="edit" size={15} /> Исправить пропуски
+          </Button>
+          <Button variant="outline" size="small" onClick={load} disabled={loading} loading={loading}>
+            <Icon name="refresh" size={15} /> Обновить
+          </Button>
+        </div>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: '0 0 1rem' }}>
           Красное — критичные для экспорта поля (бренд, вес, габариты, НДС, ТН ВЭД…). Худшие —
           сверху: начинайте дозаполнение с них.
@@ -358,6 +421,64 @@ const AnalyticsPage = () => {
             дозаполнение дефолтами.
           </p>
         )}
+      </div>
+    </div>
+  );
+};
+
+/* ==================== Контейнер с вкладками ==================== */
+
+const AnalyticsPage = ({ user, onNotify, stats }) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const tab = tabParam === 'quality' ? 'quality' : 'overview';
+
+  const switchTab = (id) => {
+    if (id === tab) return;
+    // Состояние вкладки — в URL (shareable), переключение без перезагрузки
+    setSearchParams(id === 'overview' ? {} : { tab: id }, { replace: true });
+  };
+
+  return (
+    <div>
+      <header className="header">
+        <div>
+          <h1 className="header-title">Аналитика</h1>
+          <p className="header-subtitle">
+            Сводка операций и качество каталога перед выгрузкой
+          </p>
+        </div>
+        <div className="header-actions">
+          <div className="import-method-toggle analytics-tabs" role="tablist" aria-label="Вкладки аналитики">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                className={`toggle-btn ${tab === t.id ? 'active' : ''}`}
+                onClick={() => switchTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      {/* Обе вкладки смонтированы: неактивная скрыта display:none —
+          сохраняется скролл и состояние при возврате */}
+      <div
+        className={`analytics-tab ${tab === 'overview' ? '' : 'analytics-tab-hidden'}`}
+        aria-hidden={tab !== 'overview'}
+      >
+        <OverviewTab stats={stats} />
+      </div>
+      <div
+        className={`analytics-tab ${tab === 'quality' ? '' : 'analytics-tab-hidden'}`}
+        aria-hidden={tab !== 'quality'}
+      >
+        <QualityTab />
       </div>
     </div>
   );

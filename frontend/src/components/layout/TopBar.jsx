@@ -29,7 +29,7 @@ const KaspiLink = () => (
   </Link>
 );
 
-const TopBar = ({ isAuthenticated, user, onOpenAuth, onLogout, onOpenHistory }) => (
+const TopBar = ({ isAuthenticated, user, onOpenAuth, onLogout, onOpenHistory, onNotify }) => (
   <header className="topbar">
     <div className="topbar-brand">
       <span className="topbar-logo">
@@ -42,7 +42,7 @@ const TopBar = ({ isAuthenticated, user, onOpenAuth, onLogout, onOpenHistory }) 
       {isAuthenticated ? (
         <>
           <HelpLink />
-          <ProfileMenu user={user} onLogout={onLogout} onOpenHistory={onOpenHistory} />
+          <ProfileMenu user={user} onLogout={onLogout} onOpenHistory={onOpenHistory} onNotify={onNotify} />
         </>
       ) : (
         <>

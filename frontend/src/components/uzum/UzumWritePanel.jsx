@@ -1,17 +1,23 @@
-/* Uzum write-панель (Коммит 14): каталог → dry-run таблица → consent →
- * commit → статус джобы → rollback → аудит.
+/* Uzum write-панель (Коммит 14 → ТЗ 14.2): каталог → предпросмотр → consent →
+ * commit → статус → rollback → история операций.
  *
- * Dry-run по умолчанию: предпросмотр показывает дифф old→new и guards
- * (подтверждаемые — чекбоксы per-item), live-commit требует явный consent
- * «понимаю, что цены/остатки изменятся в магазине» (первый — модальное
- * подтверждение). Деградация контура (5xx/breaker) — честный тост и
- * ссылка на файловую .xlsm-полосу.
- */
-
+ * Пересобрана как встраиваемый блок: рендерится в модалке выгрузки
+ * (embedded, режим «Обновить цены и остатки по API») без отдельной страницы.
+ * Без ключа в embedded-режиме не рендерится — карточку подключения рисует
+ * вызывающий код (PlatformConnections inline).
+ *
+ * Copy-правила ТЗ 14.2: «Предпросмотр изменений» вместо технических
+ * формулировок, «Применить изменения», «История операций»; ошибки —
+ * человеческим языком; технические детали — только в свёрнутом блоке
+ * «Детали для поддержки». Механики не меняются: guard-чекбоксы, явный
+ * consent, серверная валидация, идемпотентность, откат. */
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import * as uzumApi from '../../api/uzum';
+import useUzumKeyStatus from '../../hooks/useUzumKeyStatus';
+import { humanUzumError } from './uzumHumanErrors';
+import SupportDetailsBlock from './SupportDetailsBlock';
 
 const btn = (primary, danger) => ({
   font: 'inherit',
@@ -34,19 +40,21 @@ const GUARD_COLORS = { blocking: '#b3261e', non_confirmable: '#b8860b', confirma
 const TH = { textAlign: 'left', padding: '0.4rem 0.6rem', borderBottom: '2px solid #e3e6ef', fontSize: '0.85rem' };
 const TD = { padding: '0.4rem 0.6rem', borderBottom: '1px solid #eef0f5', fontSize: '0.9rem' };
 
-export default function UzumWritePanel({ onNotify }) {
+export default function UzumWritePanel({ onNotify, embedded = false }) {
   const [shopId, setShopId] = useState(null);
   const [edits, setEdits] = useState({}); // `${field}:${sku_id}` -> новое значение
   const [selected, setSelected] = useState({}); // sku-ключ -> true
-  const [job, setJob] = useState(null); // preview/статус джобы
-  const [confirmed, setConfirmed] = useState({}); // confirm_id -> true
+  const [job, setJob] = useState(null); // предпросмотр/статус задачи
+  const [confirmed, setConfirmed] = useState({}); // guard_id -> true
   const [consent, setConsent] = useState(false);
   const [showConsentModal, setShowConsentModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ops, setOps] = useState(null);
+  const [lastError, setLastError] = useState(null);
+  const queryClient = useQueryClient();
 
-  const keyInfo = useQuery({ queryKey: ['uzum-api-key'], queryFn: uzumApi.getApiKeyInfo, staleTime: 30_000 });
-  const hasKey = !!keyInfo.data?.data?.has_token;
+  const keyStatus = useUzumKeyStatus();
+  const hasKey = keyStatus.hasKey;
 
   const shopsQuery = useQuery({
     queryKey: ['uzum-shops'],
@@ -92,31 +100,47 @@ export default function UzumWritePanel({ onNotify }) {
     return result;
   }, [catalog, edits, selected]);
 
-  function toggle(key) {
-    setSelected((prev) => ({ ...prev, [key]: !prev[key] }));
+  // Контур выключен конфигурацией сервера — панели нет (честная рамка).
+  // Без ключа: embedded молчит (карточку подключения рисует вызывающий код),
+  // standalone показывает короткую подсказку.
+  if (keyStatus.disabled) return null;
+  if (!hasKey) {
+    if (embedded) return null;
+    return (
+      <div className="card" style={{ padding: '1.25rem 1.5rem' }}>
+        <h2 style={{ margin: '0 0 0.5rem', fontSize: '1.15rem' }}>Цены и остатки через API</h2>
+        <p style={{ margin: 0, color: '#4b5261', fontSize: '0.92rem' }}>
+          Подключите ключ Uzum в профиле («Подключения площадок») — и можно будет
+          менять цены и остатки прямо здесь, с предпросмотром и подтверждением
+          изменений. Пока работает файловая полоса: выгрузка .xlsm на странице «Товары».
+        </p>
+      </div>
+    );
   }
 
   async function handlePreview() {
-    if (!opsSelection.length) return onNotify?.('Отметьте SKU и введите новые значения');
+    if (!opsSelection.length) return onNotify?.('Отметьте товары и введите новые значения');
     setBusy(true);
+    setLastError(null);
     const res = await uzumApi.writePreview({ shopId: activeShop, ops: opsSelection });
     setBusy(false);
     if (!res.ok) {
-      if (res.data?.error?.code === 'UZUM_API_CB' || res.data?.error?.code === 'UZUM_API_UNAVAILABLE') {
-        return onNotify?.(
-          `${res.error} Файловая полоса работает: выгрузите .xlsm для кабинета Uzum на странице «Товары».`,
-        );
-      }
-      return onNotify?.(res.error);
+      setLastError({
+        at: new Date().toISOString(),
+        httpStatus: res.status ?? null,
+        requestId: res.data?.error?.request_id ?? null,
+      });
+      return onNotify?.(humanUzumError(res.data?.error?.code, res.error));
     }
     setJob(res.data);
     setConfirmed({});
     setConsent(false);
-    onNotify?.('Предпросмотр готов — проверьте изменения перед отправкой');
+    onNotify?.('Предпросмотр готов — проверьте изменения перед применением');
   }
 
   async function doCommit() {
     setBusy(true);
+    setLastError(null);
     const res = await uzumApi.writeCommit({
       jobId: job.job_id,
       confirmGuards: Object.keys(confirmed).filter((k) => confirmed[k]),
@@ -125,61 +149,62 @@ export default function UzumWritePanel({ onNotify }) {
     setBusy(false);
     setShowConsentModal(false);
     if (!res.ok) {
-      const code = res.data?.error?.code;
-      if (code === 'UZUM_EDIT_DENIED') {
-        return onNotify?.(
-          'Ключ без права редактирования — выпустите ключ с разрешением в кабинете «Ключи API» и сохраните его заново',
-        );
-      }
-      return onNotify?.(res.error);
+      setLastError({
+        at: new Date().toISOString(),
+        httpStatus: res.status ?? null,
+        requestId: res.data?.error?.request_id ?? null,
+      });
+      return onNotify?.(humanUzumError(res.data?.error?.code, res.error));
     }
     setJob((prev) => ({ ...prev, status: 'queued' }));
+    await queryClient.invalidateQueries({ queryKey: ['uzum-api-key'] });
     onNotify?.('Отправка поставлена в очередь — следите за статусом ниже');
   }
 
   function handleCommitClick() {
-    // Первый live-commit — модальное подтверждение ответственности (ТЗ 14.1)
+    // Первый live-commit — модальное подтверждение ответственности
     if (job.consent_required) return setShowConsentModal(true);
-    if (!consent) return onNotify?.('Отметьте согласие: цены/остатки изменятся в магазине');
+    if (!consent) return onNotify?.('Отметьте согласие: цены и остатки изменятся в вашем магазине');
     doCommit();
   }
 
   async function handleRollback() {
     setBusy(true);
+    setLastError(null);
     const res = await uzumApi.writeRollback(job.job_id);
     setBusy(false);
-    if (!res.ok) return onNotify?.(res.error);
+    if (!res.ok) {
+      setLastError({
+        at: new Date().toISOString(),
+        httpStatus: res.status ?? null,
+        requestId: res.data?.error?.request_id ?? null,
+      });
+      return onNotify?.(humanUzumError(res.data?.error?.code, res.error));
+    }
     setJob(null);
     setConsent(false);
-    onNotify?.('Создан предпросмотр реверс-джобы со старыми значениями — подтвердите и отправьте');
-    // Открываем реверс-джобу как активный preview
+    onNotify?.('Создан предпросмотр отката со старыми значениями — проверьте и примените');
     const rev = await uzumApi.writeJob(res.data.job_id);
     if (rev.ok) setJob(rev.data);
     if (res.data.refused?.length) {
-      onNotify?.(`Не всё можно откатить: ${res.data.refused.length} опер. без старых значений — инструкции в ответе`);
+      onNotify?.(`Не всё можно откатить: ${res.data.refused.length} операций без старых значений — инструкции в ответе`);
     }
   }
 
   async function loadOps() {
     setBusy(true);
+    setLastError(null);
     const res = await uzumApi.writeOps(0, 50);
     setBusy(false);
-    if (!res.ok) return onNotify?.(res.error);
+    if (!res.ok) {
+      setLastError({
+        at: new Date().toISOString(),
+        httpStatus: res.status ?? null,
+        requestId: res.data?.error?.request_id ?? null,
+      });
+      return onNotify?.(humanUzumError(res.data?.error?.code, res.error));
+    }
     setOps(res.data);
-  }
-
-  if (keyQueryHidden(keyInfo)) return null;
-  if (!hasKey) {
-    return (
-      <div className="card" style={{ padding: '1.25rem 1.5rem' }}>
-        <h2 style={{ margin: '0 0 0.5rem', fontSize: '1.15rem' }}>Цены и остатки через API</h2>
-        <p style={{ margin: 0, color: '#4b5261', fontSize: '0.92rem' }}>
-          Сохраните ключ Uzum API выше — и вы сможете менять цены и остатки прямо здесь,
-          с предпросмотром и подтверждением изменений. Пока работает файловая полоса:
-          выгрузка .xlsm на странице «Товары».
-        </p>
-      </div>
-    );
   }
 
   const confirmable = [];
@@ -190,10 +215,15 @@ export default function UzumWritePanel({ onNotify }) {
   }
 
   return (
-    <div className="card" style={{ padding: '1.25rem 1.5rem', marginBottom: '1.25rem' }}>
-      <h2 style={{ margin: '0 0 0.5rem', fontSize: '1.15rem' }}>Цены и остатки через API</h2>
+    <div
+      className={embedded ? 'uzum-write-embedded' : 'card'}
+      style={embedded ? undefined : { padding: '1.25rem 1.5rem', marginBottom: '1.25rem' }}
+    >
+      <h2 style={{ margin: '0 0 0.5rem', fontSize: embedded ? '1.05rem' : '1.15rem' }}>
+        Цены и остатки через API
+      </h2>
 
-      {/* Шаг 1: выбор магазина и SKU */}
+      {/* Шаг 1: выбор магазина и товаров */}
       {!job && (
         <>
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
@@ -261,8 +291,8 @@ export default function UzumWritePanel({ onNotify }) {
                 })}
                 {catalog.length === 0 && (
                   <tr>
-                    <td style={TD} colSpan={8} color="nowrap">
-                      {catalogQuery.isLoading ? 'Каталог загружается…' : 'Нет SKU — обновите каталог или проверьте магазин'}
+                    <td style={TD} colSpan={8}>
+                      {catalogQuery.isLoading ? 'Каталог загружается…' : 'Нет товаров — обновите каталог или проверьте магазин'}
                     </td>
                   </tr>
                 )}
@@ -272,20 +302,20 @@ export default function UzumWritePanel({ onNotify }) {
 
           <div style={{ marginTop: '0.85rem', display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" style={btn(true)} onClick={handlePreview} disabled={busy || !opsSelection.length}>
-              Предпросмотр (dry-run)
+              Предпросмотр изменений
             </button>
             <span style={{ color: '#4b5261', fontSize: '0.85rem' }}>
-              выбрано операций: {opsSelection.length} — отправка только после подтверждения
+              выбрано операций: {opsSelection.length} — применение только после подтверждения
             </span>
           </div>
         </>
       )}
 
-      {/* Шаг 2: dry-run таблица + guards + consent + commit */}
+      {/* Шаг 2: таблица «было → станет» + guard-чекбоксы + consent */}
       {job && (
         <div>
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', marginBottom: '0.6rem', flexWrap: 'wrap' }}>
-            <b>Предпросмотр {job.kind === 'rollback' && '(реверс-откат)'}</b>
+            <b>Предпросмотр {job.kind === 'rollback' && '(откат)'}</b>
             <span style={{ color: '#4b5261', fontSize: '0.86rem' }}>статус: {job.status}</span>
             {['done', 'failed'].includes(job.status) ? (
               <>
@@ -351,10 +381,10 @@ export default function UzumWritePanel({ onNotify }) {
             <div style={{ marginTop: '0.85rem', display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <label style={{ fontSize: '0.9rem', display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
                 <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-                понимаю, что цены/остатки изменятся в моём магазине Uzum
+                понимаю, что цены и остатки изменятся в моём магазине Uzum
               </label>
               <button type="button" style={btn(true)} onClick={handleCommitClick} disabled={busy}>
-                Отправить в Uzum
+                Применить изменения
               </button>
               {confirmable.length > 0 && !confirmable.every((g) => confirmed[g.confirm_id]) && (
                 <span style={{ color: '#b8860b', fontSize: '0.85rem' }}>
@@ -376,7 +406,7 @@ export default function UzumWritePanel({ onNotify }) {
                   setBusy(true);
                   const res = await uzumApi.writeRetry(job.job_id);
                   setBusy(false);
-                  if (!res.ok) return onNotify?.(res.error);
+                  if (!res.ok) return onNotify?.(humanUzumError(res.data?.error?.code, res.error));
                   onNotify?.(`Повтор: ${res.data.retried} операций снова в очереди`);
                 }} disabled={busy}>
                   Повторить неудавшиеся
@@ -387,15 +417,15 @@ export default function UzumWritePanel({ onNotify }) {
         </div>
       )}
 
-      {/* Модальное подтверждение первого live-commit (ТЗ 14.1) */}
+      {/* Модальное подтверждение первого применения */}
       {showConsentModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
           <div className="card" style={{ maxWidth: 480, padding: '1.5rem', margin: '1rem' }}>
             <h3 style={{ margin: '0 0 0.6rem' }}>Подтвердите первое изменение</h3>
             <p style={{ margin: '0 0 0.75rem', fontSize: '0.94rem', color: '#374151' }}>
-              Вы впервые отправляете изменения в магазин Uzum через API. Операции применяются
-              к живому каталогу: цены и остатки изменятся в вашем магазине. Изменения можно
-              откатить реверс-джобой (кнопка «Откатить изменения»), но старые значения
+              Вы впервые применяете изменения в магазине Uzum через API. Операции
+              применяются к живому каталогу: цены и остатки изменятся в вашем магазине.
+              Изменения можно откатить (кнопка «Откатить изменения»), но старые значения
               известны только для операций, у которых они были.
             </p>
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
@@ -410,17 +440,27 @@ export default function UzumWritePanel({ onNotify }) {
         </div>
       )}
 
-      {/* Аудит-цепочка */}
+      {lastError && (
+        <SupportDetailsBlock
+          items={[
+            { label: 'Время', value: lastError.at },
+            { label: 'Код ответа', value: lastError.httpStatus },
+          ]}
+          requestId={lastError.requestId}
+        />
+      )}
+
+      {/* История операций (бывший «аудит») */}
       <div style={{ marginTop: '1rem' }}>
         <button type="button" style={btn(false)} onClick={loadOps} disabled={busy}>
-          {ops ? 'Обновить аудит' : 'Аудит операций'}
+          {ops ? 'Обновить историю' : 'История операций'}
         </button>
         {ops && (
           <div style={{ overflowX: 'auto', marginTop: '0.6rem' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr>
-                  <th style={TH}>Джоба</th>
+                  <th style={TH}>Отправка</th>
                   <th style={TH}>SKU</th>
                   <th style={TH}>Поле</th>
                   <th style={TH}>Было → стало</th>
@@ -448,8 +488,4 @@ export default function UzumWritePanel({ onNotify }) {
       </div>
     </div>
   );
-}
-
-function keyQueryHidden(keyInfo) {
-  return keyInfo.data?.disabled;
 }

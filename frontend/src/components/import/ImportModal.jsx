@@ -1,28 +1,40 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import Button from '../common/Button';
 import Icon from '../icons';
 import { PLATFORMS } from '../../utils/platformUtils';
 import { api } from '../../api';
+import { isDevKeyHints, hintFor, KEY_PLACEHOLDER, YML_PLACEHOLDER } from '../../utils/importHints';
 
-const HINTS = {
-  ozon: 'Тест: test:test · Реальный API: CLIENT_ID:API_KEY',
-  wildberries: 'Тест: mock_wb_key (демо-режим)',
-  yandex: 'Тест: test:test · API: campaign_id:oauth_token · или ссылка на YML-фид',
-  magnit:
-    'Магнит Маркет: только XLSX из личного кабинета, лист «SKU». Цен в файле нет — задайте их после импорта через «Редактировать».',
-  megamarket:
-    'Мегамаркет: импорт по ссылке на YML-фид (https://...) или загрузка XLSX/CSV файла карточек товаров из личного кабинета.',
-  holodilnik:
-    'Холодильник.ру: импорт по ссылке на YML-фид (https://...) или загрузка прайс-листа XLSX/CSV.',
-  aliexpress:
-    'AliExpress: импорт по ссылке на YML-фид (https://...) или загрузка XLSX/CSV шаблона массовых операций из личного кабинета.',
-};
+/* Мастер импорта (ТЗ 14.4): единый вход в импорт из контекста каталога —
+ * открывается поверх «Товаров» (кнопка «Импорт», empty-state, /products?import=1),
+ * отдельного пункта меню больше нет.
+ *
+ * Вкладки: «Файл Excel/CSV» (рекомендуемый) | «API-ключ» | «YML-фид».
+ * Поведение вкладок = существующие флоу без изменений: превью → маппинг
+ * колонок → коммит; прогресс и ошибки — тем же языком.
+ *
+ * Тестовые ключи — только в dev (importHints: подсказки/плейсхолдеры —
+ * сворачиваемые константы, в проде их выпадает из бандла).
+ *
+ * Доступность: фокус-трап при открытии, Esc — с подтверждением при
+ * незакоммиченном превью. Мобильная ширина — один столбец, вкладки
+ * сегмент-контролом (CSS .import-master-*). */
 
 const YML_CAPABLE_PLATFORMS = new Set(['yandex', 'megamarket', 'holodilnik', 'aliexpress']);
 
+const TABS = [
+  { id: 'file', label: 'Файл Excel/CSV' },
+  { id: 'api', label: 'API-ключ' },
+  { id: 'yml', label: 'YML-фид' },
+];
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 const ImportModal = ({ isOpen, onClose, onImport, onFileImport, loading }) => {
   const [selectedPlatform, setSelectedPlatform] = useState('ozon');
-  const [importMethod, setImportMethod] = useState('file');
+  const [importMethod, setImportMethod] = useState('file'); // file | api | yml
   const [authKey, setAuthKey] = useState('');
   const [keyError, setKeyError] = useState('');
   const [selectedFile, setSelectedFile] = useState(null);
@@ -33,12 +45,17 @@ const ImportModal = ({ isOpen, onClose, onImport, onFileImport, loading }) => {
   const [upsert, setUpsert] = useState(false);
   const [isImported, setIsImported] = useState(false);
   const fileInputRef = useRef(null);
+  const modalRef = useRef(null);
 
   const platform = PLATFORMS.find((p) => p.id === selectedPlatform) || PLATFORMS[0];
   const availableMethods = platform.importMethods || ['key', 'file'];
+  const canApi = availableMethods.includes('key');
+  const canYml = canApi && YML_CAPABLE_PLATFORMS.has(selectedPlatform);
+
+  const tabEnabled = { file: true, api: canApi, yml: canYml };
 
   useEffect(() => {
-    if (!availableMethods.includes(importMethod)) setImportMethod(availableMethods[0]);
+    if (!tabEnabled[importMethod]) setImportMethod('file');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPlatform]);
 
@@ -52,8 +69,59 @@ const ImportModal = ({ isOpen, onClose, onImport, onFileImport, loading }) => {
       setIsDragging(false);
       setUpsert(false);
       setIsImported(false);
+      setImportMethod('file');
     }
   }, [isOpen]);
+
+  /* ==================== Фокус-трап + Esc с подтверждением ==================== */
+  const requestClose = useCallback(() => {
+    // Незакоммиченное превью файла — спрашиваем подтверждение (ТЗ 14.4)
+    if (preview && !isImported) {
+      const ok = window.confirm(
+        'У предпросмотра есть несохранённые данные — при закрытии они пропадут. Закрыть импорт?',
+      );
+      if (!ok) return;
+    }
+    onClose?.();
+  }, [preview, isImported, onClose]);
+
+  useEffect(() => {
+    if (!isOpen || !modalRef.current) return undefined;
+
+    const modal = modalRef.current;
+    const focusables = () => Array.from(modal.querySelectorAll(FOCUSABLE)).filter(Boolean);
+
+    // Фокус в модалку при открытии
+    const first = focusables()[0];
+    if (first) first.focus();
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        requestClose();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const list = focusables();
+        if (!list.length) return;
+        const firstEl = list[0];
+        const lastEl = list[list.length - 1];
+        if (e.shiftKey && document.activeElement === firstEl) {
+          e.preventDefault();
+          lastEl.focus();
+        } else if (!e.shiftKey && document.activeElement === lastEl) {
+          e.preventDefault();
+          firstEl.focus();
+        } else if (!modal.contains(document.activeElement)) {
+          e.preventDefault();
+          firstEl.focus();
+        }
+      }
+    };
+
+    modal.addEventListener('keydown', onKeyDown);
+    return () => modal.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, requestClose]);
 
   if (!isOpen) return null;
 
@@ -69,6 +137,7 @@ const ImportModal = ({ isOpen, onClose, onImport, onFileImport, loading }) => {
 
   const validateKey = (v) => {
     if (!v.trim()) return 'Укажите ключ или ссылку';
+    if (importMethod === 'yml' && !/^https?:\/\//i.test(v.trim())) return 'Нужна ссылка на YML-фид (https://…)';
     if (v.trim().length < 3) return 'Слишком короткое значение';
     return null;
   };
@@ -136,20 +205,60 @@ const ImportModal = ({ isOpen, onClose, onImport, onFileImport, loading }) => {
     onFileImport(selectedPlatform, selectedFile, upsert ? 'upsert' : 'create');
   };
 
+  const hint = hintFor(selectedPlatform);
+
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" onClick={requestClose}>
+      <div
+        className="modal import-master"
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Импорт товаров"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h2 className="modal-title">
-            <Icon name="import" size={22} /> Импорт товаров
-          </h2>
-          <button type="button" className="close-btn" onClick={onClose} title="Закрыть">
+          <div>
+            <h2 className="modal-title">
+              <Icon name="import" size={22} /> Импорт товаров
+            </h2>
+            <p className="modal-subtitle">Загрузка карточек из файлов или по API</p>
+          </div>
+          <button type="button" className="close-btn" onClick={requestClose} title="Закрыть">
             <Icon name="close" size={16} />
           </button>
         </div>
 
-        {/* 1. Площадка */}
-        <label className="form-label">1. Площадка-источник:</label>
+        {/* Вкладки способа: файл (рекомендуемый) | API-ключ | YML-фид */}
+        <div className="import-method-toggle import-master-tabs" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={importMethod === t.id}
+              disabled={!tabEnabled[t.id]}
+              title={
+                tabEnabled[t.id]
+                  ? undefined
+                  : t.id === 'yml'
+                    ? `Для «${platform.name}» импорт по YML недоступен`
+                    : `Для «${platform.name}» доступен только импорт из файла`
+              }
+              className={`toggle-btn ${importMethod === t.id ? 'active' : ''}`}
+              onClick={() => setImportMethod(t.id)}
+            >
+              {t.id === 'file' && <Icon name="file" size={16} />}
+              {t.id === 'api' && <Icon name="key" size={16} />}
+              {t.id === 'yml' && <Icon name="layers" size={16} />}
+              {t.label}
+              {t.id === 'file' && <span className="import-master-recommend">рекомендуемый</span>}
+            </button>
+          ))}
+        </div>
+
+        {/* Площадка-источник */}
+        <label className="form-label">Площадка-источник:</label>
         <div className="platform-selector">
           {PLATFORMS.map((p) => (
             <button
@@ -172,89 +281,26 @@ const ImportModal = ({ isOpen, onClose, onImport, onFileImport, loading }) => {
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1rem' }}>
-          <Button variant="outline" onClick={downloadTemplate}>
-            <Icon name="template" size={16} /> Скачать шаблон
-          </Button>
-        </div>
-
-        {/* 2. Способ */}
-        <label className="form-label">2. Способ импорта:</label>
-        {availableMethods.length > 1 ? (
-          <div className="import-method-toggle">
-            <button
-              type="button"
-              className={`toggle-btn ${importMethod === 'key' ? 'active' : ''}`}
-              onClick={() => setImportMethod('key')}
-            >
-              <Icon name="key" size={16} /> API ключ / YML
-            </button>
-            <button
-              type="button"
-              className={`toggle-btn ${importMethod === 'file' ? 'active' : ''}`}
-              onClick={() => setImportMethod('file')}
-            >
-              <Icon name="file" size={16} /> Excel / CSV
-            </button>
-          </div>
-        ) : (
-          <div className="modal-hint-box">
-            <span className="hint-icon">
-              <Icon name="file" size={18} />
-            </span>
-            <p>Для «{platform.name}» доступен только импорт из файла XLSX.</p>
+        {importMethod === 'file' && (
+          <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.5rem' }}>
+            <Button variant="outline" onClick={downloadTemplate}>
+              <Icon name="template" size={16} /> Скачать шаблон
+            </Button>
           </div>
         )}
 
-        {importMethod === 'key' ? (
+        {/* ==================== Вкладка «Файл» ==================== */}
+        {importMethod === 'file' && (
           <>
             <div className="modal-hint-box">
               <span className="hint-icon">
                 <Icon name="info" size={18} />
               </span>
-              <p>{HINTS[selectedPlatform] || HINTS.ozon}</p>
+              <p>Рекомендуемый способ: выгрузка из кабинета Ozon, WB, Яндекс Маркет или Магнит Маркет</p>
             </div>
-            <label className="form-label">Ключ или ссылка</label>
-            <input
-              className={`form-input ${keyError ? 'input-error' : ''}`}
-              type="text"
-              value={authKey}
-              onChange={(e) => {
-                setAuthKey(e.target.value);
-                setKeyError('');
-              }}
-              placeholder={
-                YML_CAPABLE_PLATFORMS.has(selectedPlatform)
-                  ? 'test:test или https://.../yml.xml'
-                  : 'test:test'
-              }
-            />
-            {keyError && <div className="input-error-message">{keyError}</div>}
-            <div className="modal-actions">
-              <Button variant="outline" onClick={onClose}>
-                Отмена
-              </Button>
-              <Button
-                onClick={handleKeyImport}
-                disabled={loading || isImported}
-                loading={loading || isImported}
-              >
-                {isImported ? <Icon name="check" size={16} /> : <Icon name="import" size={16} />}
-                {isImported ? 'Импортировано' : 'Импортировать'}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
+
             {!preview && !previewLoading && (
               <>
-                <div className="modal-hint-box">
-                  <span className="hint-icon">
-                    <Icon name="info" size={18} />
-                  </span>
-                  <p>{HINTS[selectedPlatform] || HINTS.ozon}</p>
-                </div>
-
                 <div
                   className={`drop-zone ${isDragging ? 'dragging' : ''}`}
                   onDragOver={(e) => {
@@ -430,6 +476,52 @@ const ImportModal = ({ isOpen, onClose, onImport, onFileImport, loading }) => {
                 </div>
               </div>
             )}
+          </>
+        )}
+
+        {/* ==================== Вкладки «API-ключ» / «YML-фид» ==================== */}
+        {(importMethod === 'api' || importMethod === 'yml') && (
+          <>
+            <div className="modal-hint-box">
+              <span className="hint-icon">
+                <Icon name="info" size={18} />
+              </span>
+              <p>
+                {hint}{' '}
+                {!isDevKeyHints() && (
+                  <Link to="/help" className="import-master-help-link">
+                    Как найти ключ
+                  </Link>
+                )}
+              </p>
+            </div>
+            <label className="form-label">
+              {importMethod === 'yml' ? 'Ссылка на YML-фид' : 'Ключ API'}
+            </label>
+            <input
+              className={`form-input ${keyError ? 'input-error' : ''}`}
+              type="text"
+              value={authKey}
+              onChange={(e) => {
+                setAuthKey(e.target.value);
+                setKeyError('');
+              }}
+              placeholder={importMethod === 'yml' ? YML_PLACEHOLDER : KEY_PLACEHOLDER}
+            />
+            {keyError && <div className="input-error-message">{keyError}</div>}
+            <div className="modal-actions">
+              <Button variant="outline" onClick={requestClose}>
+                Отмена
+              </Button>
+              <Button
+                onClick={handleKeyImport}
+                disabled={loading || isImported}
+                loading={loading || isImported}
+              >
+                {isImported ? <Icon name="check" size={16} /> : <Icon name="import" size={16} />}
+                {isImported ? 'Импортировано' : 'Импортировать'}
+              </Button>
+            </div>
           </>
         )}
       </div>
