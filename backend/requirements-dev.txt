@@ -2,7 +2,7 @@
 # Установка: pip install -r requirements.txt -r requirements-dev.txt
 # Только тесты без Postgres-драйверов (Windows/локальная машина):
 #   pip install -r requirements-test.txt (Round 39b)
-pytest>=8.0.0
+pytest>=9.2.0
 pytest-asyncio>=1.0.0  # @pytest.mark.asyncio в тестах (strict-режим); без него CI: 13 async-тестов падают
 black>=24.0.0       # форматирование (перенесено из prod-requirements 2026-11-11)
 ruff>=0.17.5        # линтер (перенесено из prod-requirements 2026-11-11)
