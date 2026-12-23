@@ -20,11 +20,11 @@
 # ============================================================
 
 # ===== Web-фреймворк =====
-fastapi>=0.115.0
-uvicorn>=0.30.0
+fastapi>=0.168.3
+uvicorn>=0.58.0
 pydantic>=2.14.4
 pydantic-settings>=2.2.1
-python-multipart>=0.0.33         # загрузка файлов (FastAPI UploadFile)
+python-multipart>=0.0.37         # загрузка файлов (FastAPI UploadFile)
 
 # ===== HTTP-клиент (единый: sync + async) =====
 httpx>=0.27.0                    # core/ssrf.py, парсеры, connectors/* (async)
@@ -45,7 +45,7 @@ alembic>=1.13.0                  # миграции (CLI: alembic upgrade head �
 
 # ===== Очереди =====
 celery>=5.7.0
-redis>=8.1.0
+redis>=8.2.1
 kombu>=5.7.0                     # прямой импорт в celery_app.py
 
 # ===== Аутентификация / шифрование =====
@@ -68,7 +68,7 @@ slowapi>=0.1.9                    # limits подтянется транзити
 # ===== Наблюдаемость =====
 # R35 (В-12): sentry_sdk.init в main.py (инициализация только при заданном
 # SENTRY_DSN; пакет опционален — ошибка импорта не валит приложение)
-sentry-sdk>=2.0.0
+sentry-sdk>=3.1.0
 
 # ===== Email =====
 aiosmtplib>=3.0.0                 # SMTP (async)
